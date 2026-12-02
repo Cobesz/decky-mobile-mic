@@ -9,6 +9,19 @@ type Connection = { state: "waiting" | "connected" | "disconnected" | "unknown";
 type Status = { status: "stopped" | "running" | "error"; mode: Mode | null; error: string | null; connection: Connection; history_persistence_available: boolean; history_warning: string | null };
 const initialConnection: Connection = { state: "waiting", client_type: null, label: null, ip: null, count: null };
 type Details = { mode: Mode; host: string; port: number; url?: string };
+type DependencyPhase = "preparing" | "downloading" | "verifying" | "installing" | "ready" | "error" | "closed";
+type DependencyStatus = { phase: DependencyPhase; error: string | null; retryable: boolean };
+const dependencyLabels: Record<DependencyPhase, string> = {
+  preparing: "Preparing MicYou setup…",
+  downloading: "Downloading MicYou…",
+  verifying: "Verifying MicYou…",
+  installing: "Installing MicYou for Decky Mobile Mic…",
+  ready: "MicYou is verified and ready.",
+  error: "MicYou setup could not finish.",
+  closed: "Decky Mobile Mic is unloading.",
+};
+const getDependencyStatus = callable<[], DependencyStatus>("get_dependency_status");
+const retryDependency = callable<[], DependencyStatus>("retry_dependency");
 const getStatus = callable<[], Status>("get_status");
 const startServer = callable<[mode: Mode, rememberClients: boolean], Status>("start_server");
 const stopServer = callable<[], Status>("stop_server");
@@ -28,14 +41,38 @@ function Content() {
   const [details, setDetails] = useState<Details | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [dependency, setDependency] = useState<DependencyStatus | null>(null);
+  const [dependencyError, setDependencyError] = useState<string | null>(null);
+  const [retrying, setRetrying] = useState(false);
   const mounted = useRef(true);
   const locked = useRef(false);
+  const dependencyRevision = useRef(0);
+  const retryPending = useRef(false);
 
   useEffect(() => {
     mounted.current = true;
     let active = true;
     let pending = false;
+    let dependencyPolling = false;
+    const refreshDependency = async () => {
+      if (dependencyPolling || retryPending.current) return;
+      dependencyPolling = true;
+      const revision = dependencyRevision.current;
+      try {
+        const next = await getDependencyStatus();
+        if (active && revision === dependencyRevision.current) {
+          setDependency(next);
+          setDependencyError(null);
+        }
+      } catch {
+        if (active && revision === dependencyRevision.current) {
+          setDependency(null);
+          setDependencyError("Could not check MicYou setup. Waiting for the Decky backend…");
+        }
+      } finally { dependencyPolling = false; }
+    };
     const refresh = async () => {
+      void refreshDependency();
       if (pending) return;
       pending = true;
       try {
@@ -73,6 +110,23 @@ function Content() {
     finally { locked.current = false; if (mounted.current) setBusy(false); }
   };
   const running = status.status === "running";
+  const dependencyReady = dependency?.phase === "ready" && !retrying;
+  const retrySetup = async () => {
+    if (busy || running || locked.current || retryPending.current || dependency?.phase !== "error" || !dependency.retryable) return;
+    retryPending.current = true;
+    dependencyRevision.current++;
+    setRetrying(true);
+    setDependencyError(null);
+    try {
+      const next = await retryDependency();
+      if (mounted.current) setDependency(next);
+    } catch {
+      if (mounted.current) setDependencyError("Could not request MicYou setup. Waiting for the Decky backend…");
+    } finally {
+      retryPending.current = false;
+      if (mounted.current) setRetrying(false);
+    }
+  };
   const activeMode = running ? status.mode : mode;
   const chooseMode = (next: Mode) => {
     setMode(next);
@@ -82,6 +136,7 @@ function Content() {
   const toggleServer = () => {
     if (busy || locked.current) return;
     if (running) { void action(stopServer); return; }
+    if (!dependencyReady) return;
     if (!mode || !trustedNetwork) return;
     const saveHistory = rememberClients && status.history_persistence_available;
     setTrustedNetwork(false);
@@ -91,6 +146,9 @@ function Content() {
   const connection = status.connection || initialConnection;
   const connectionLabel = connection.state === "waiting" ? "Waiting for MicYou connection" : connection.state === "unknown" ? "Connection unknown" : connection.client_type === "native" && connection.state === "connected" ? `${connection.label || "MicYou Mobile"} · ${connection.ip || "IP unavailable"}` : connection.client_type === "web" ? connection.count === 0 ? "No browser clients connected" : connection.count === 1 ? "1 browser client connected" : `${connection.count ?? "?"} browser clients connected` : "No client connected";
   return <PanelSection title="Decky Mobile Mic">
+    <PanelSectionRow><div role="status" style={{ padding: "8px 12px" }}>{retrying ? "Requesting MicYou setup…" : dependency ? dependencyLabels[dependency.phase] : "Checking MicYou setup…"}</div></PanelSectionRow>
+    {(dependencyError || dependency?.error) && <PanelSectionRow><div role="alert" style={{ color: "#ffb4ab", padding: "8px 12px", overflowWrap: "anywhere" }}>{dependencyError || dependency?.error}</div></PanelSectionRow>}
+    {!running && dependency?.phase === "error" && dependency.retryable && <PanelSectionRow><ButtonItem layout="below" disabled={busy || retrying} onClick={() => void retrySetup()}>Retry MicYou setup</ButtonItem></PanelSectionRow>}
     <PanelSectionRow><ButtonItem layout="below" disabled={busy || running} onClick={() => chooseMode("wifi")}>MicYou app / Wi-Fi{mode === "wifi" ? " ✓" : ""}</ButtonItem></PanelSectionRow>
     <PanelSectionRow><ButtonItem layout="below" disabled={busy || running} onClick={() => chooseMode("web")}>Phone browser / Web{mode === "web" ? " ✓" : ""}</ButtonItem></PanelSectionRow>
     <PanelSectionRow><div style={{ padding: "8px 12px" }}>
@@ -99,7 +157,7 @@ function Content() {
     </div></PanelSectionRow>
     {!running && mode !== null && <PanelSectionRow><ToggleField label="I am on a trusted network" checked={trustedNetwork} disabled={busy} onChange={setTrustedNetwork} /></PanelSectionRow>}
     {!running && mode !== null && status.history_persistence_available && <PanelSectionRow><ToggleField label="Save client history for this session" description="Off by default. Saving keeps connection times and, for the MicYou app, the platform and IP address on this device. Existing history is kept until cleared." checked={rememberClients} disabled={busy} onChange={setRememberClients} /></PanelSectionRow>}
-    <PanelSectionRow><ButtonItem layout="below" disabled={busy || (!running && (mode === null || !trustedNetwork))} onClick={toggleServer}>{busy ? "Please wait…" : running ? "Stop server" : mode === null ? "Select a connection mode" : `Start ${mode === "wifi" ? "Wi-Fi" : "Web"}`}</ButtonItem></PanelSectionRow>
+    <PanelSectionRow><ButtonItem layout="below" disabled={busy || (!running && (!dependencyReady || mode === null || !trustedNetwork))} onClick={toggleServer}>{busy ? "Please wait…" : running ? "Stop server" : !dependencyReady ? "MicYou setup required" : mode === null ? "Select a connection mode" : `Start ${mode === "wifi" ? "Wi-Fi" : "Web"}`}</ButtonItem></PanelSectionRow>
     <PanelSectionRow><div role="status" style={{ padding: "8px 12px", lineHeight: 1.4 }}>Server process: {busy && status.status !== "running" ? "Starting…" : status.status === "running" ? "Running" : status.status === "error" ? "Error" : "Stopped"}{running && status.mode ? ` (${status.mode})` : ""}.</div></PanelSectionRow>
     <PanelSectionRow><div role="status" style={{ padding: "8px 12px", lineHeight: 1.4 }}>Client: {running ? connectionLabel : "Not available while server is stopped"}. Connected does not mean audio is audible.</div></PanelSectionRow>
     {!status.history_persistence_available && <PanelSectionRow><div role="alert" style={{ color: "#ffb4ab", padding: "8px 12px", overflowWrap: "anywhere" }}>{status.history_warning || "Client history storage is unavailable; history changes will not persist."}</div></PanelSectionRow>}

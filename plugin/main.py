@@ -1,15 +1,163 @@
-"""Thin supervisor for the bundled MicYou CLI; no shell or global process lookup."""
+"""Provision and supervise the pinned MicYou CLI without running it during setup."""
 import asyncio
 import json
+import logging
 import os
 import re
+import shutil
 import signal
 import socket
 import stat
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
+
+if __package__:
+    from .dependency import DependencyError, DependencyManager
+else:
+    from _micyou_decky_dependency import DependencyError, DependencyManager
+
+
+_LOG = logging.getLogger(__name__)
+_LOCK_PATH = Path(__file__).resolve().parents[1] / "upstream" / "artifact-lock.json"
+_DEPENDENCY_DIR = "micyou-dependency"
+
+
+class DependencyLifecycle:
+    PHASES = {"preparing", "downloading", "verifying", "installing"}
+
+    def __init__(self):
+        self.phase = "preparing"
+        self.error = None
+        self.retryable = False
+        self.closed = False
+        self.manager = None
+        self.runtime_dir = None
+        self.runtime_identity = None
+        self.task = None
+        self.cancelled = threading.Event()
+        runtime = Path(os.environ.get("DECKY_PLUGIN_RUNTIME_DIR", ""))
+        if not runtime.is_absolute() or ".." in runtime.parts or runtime == runtime.parent:
+            self._fail("Decky did not provide a valid plugin runtime directory. Update or reinstall Decky Mobile Mic.")
+            return
+        try:
+            # Decky creates this directory for the host user. Only our private
+            # child directory is passed to the manager or removed at uninstall.
+            info = runtime.lstat()
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+                raise OSError("Expected a real directory owned by the Decky plugin user")
+            runtime = runtime.resolve(strict=True)
+            for var in ("DECKY_PLUGIN_SETTINGS_DIR", "DECKY_PLUGIN_DIR", "DECKY_PLUGIN_LOG_DIR"):
+                if path := os.environ.get(var):
+                    other = Path(path).resolve()
+                    if runtime.is_relative_to(other) or other.is_relative_to(runtime):
+                        raise OSError("Decky runtime overlaps another plugin directory")
+            self.runtime_dir = runtime
+            self.runtime_identity = info.st_dev, info.st_ino
+            self.manager = DependencyManager(self.runtime_dir / _DEPENDENCY_DIR, _LOCK_PATH)
+        except DependencyError as exc:
+            self._fail(str(exc))
+        except (OSError, RuntimeError):
+            self._fail("Decky's plugin runtime directory is unavailable. Check Decky data permissions and reload the plugin.")
+
+    def _fail(self, message, retryable=False):
+        self.phase, self.error, self.retryable = "error", message, retryable
+
+    def status(self, server_active=False):
+        return {"phase": self.phase, "error": self.error,
+                "retryable": self.retryable and not server_active and not self.closed}
+
+    def schedule(self, retry=False):
+        if self.closed or self.manager is None or (self.task is not None and not self.task.done()):
+            return
+        if retry and (self.phase != "error" or not self.retryable):
+            return
+        if not retry and self.task is not None:
+            return
+        self.phase, self.error, self.retryable = "preparing", None, False
+        self.task = asyncio.create_task(self._ensure())
+
+    async def _ensure(self):
+        loop = asyncio.get_running_loop()
+        task = asyncio.current_task()
+
+        def update(phase):
+            if not self.closed and self.task is task and self.phase in self.PHASES and phase in self.PHASES:
+                self.phase = phase
+
+        def report(phase):
+            if not self.cancelled.is_set():
+                loop.call_soon_threadsafe(update, phase)
+
+        try:
+            await asyncio.to_thread(self.manager.ensure, report, self.cancelled)
+        except DependencyError as exc:
+            if not self.closed:
+                self._fail(str(exc), retryable=exc.retryable)
+        except Exception:
+            _LOG.exception("MicYou dependency setup failed")
+            if not self.closed:
+                self._fail("MicYou setup failed unexpectedly. Check the Decky plugin logs and reload the plugin.")
+        else:
+            if not self.closed:
+                self.phase = "ready"
+
+    async def verified_root(self):
+        if self.closed:
+            raise RuntimeError("MicYou plugin is unloading.")
+        if self.manager is None or self.phase != "ready":
+            raise RuntimeError(self.error or "MicYou dependency setup has not completed.")
+        try:
+            root = await asyncio.to_thread(self.manager.verified_root)
+        except DependencyError as exc:
+            if not self.closed:
+                self._fail(str(exc), retryable=exc.retryable)
+            raise
+        except Exception:
+            _LOG.exception("MicYou dependency verification failed")
+            if not self.closed:
+                self._fail("MicYou verification failed unexpectedly. Check the Decky plugin logs and reload the plugin.")
+            raise RuntimeError("MicYou dependency verification failed.") from None
+        if self.closed:
+            raise RuntimeError("MicYou plugin is unloading.")
+        return root
+
+    def close(self):
+        self.closed = True
+        self.cancelled.set()
+        self.phase, self.error, self.retryable = "closed", None, False
+
+    async def wait_closed(self):
+        if self.task is not None:
+            # Decky escalates to killing the backend after five seconds. Do
+            # not cancel the asyncio wrapper and mistake it for a stopped thread.
+            _, pending = await asyncio.wait((self.task,), timeout=4)
+            if pending:
+                _LOG.warning("MicYou setup worker did not stop before the unload deadline")
+
+    def clean_runtime(self):
+        if not self.closed or self.runtime_dir is None or (self.task is not None and not self.task.done()):
+            return
+        if not shutil.rmtree.avoids_symlink_attacks:
+            return
+        try:
+            fd = os.open(self.runtime_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                info = os.fstat(fd)
+                if (info.st_dev, info.st_ino) == self.runtime_identity:
+                    if sys.version_info >= (3, 11):
+                        shutil.rmtree(_DEPENDENCY_DIR, dir_fd=fd)
+                    elif sys.platform.startswith("linux"):
+                        # Python 3.10 has hardened rmtree but no dir_fd argument.
+                        shutil.rmtree(Path("/proc/self/fd") / str(fd) / _DEPENDENCY_DIR)
+            finally:
+                os.close(fd)
+        except FileNotFoundError:
+            pass
+        except OSError:
+            _LOG.warning("Could not remove the MicYou dependency directory", exc_info=True)
 
 
 def pipewire_child_environment(inherited, uid, runtime_root="/run/user"):
@@ -42,7 +190,7 @@ class ServerSupervisor:
     MODES = {"wifi", "web"}
     STOP_TIMEOUT = 3
 
-    def __init__(self, plugin_dir=None):
+    def __init__(self, plugin_dir=None, *, dependency=None):
         package_root = os.environ.get("DECKY_PLUGIN_DIR") or Path(__file__).resolve().parent.parent
         self.plugin_dir = Path(plugin_dir or package_root).resolve()
         settings_dir = os.environ.get("DECKY_PLUGIN_SETTINGS_DIR")
@@ -57,6 +205,10 @@ class ServerSupervisor:
         self.connection_state = {"state": "waiting", "client_type": None, "label": None, "ip": None, "count": None}
         self._stdout_task = None
         self._lock = asyncio.Lock()
+        self.dependency = dependency
+
+    def server_active(self):
+        return self._lock.locked() or (self.process is not None and self.process.returncode is None)
 
     def _block_history_writes(self, warning):
         self.history_write_blocked = True
@@ -207,17 +359,24 @@ class ServerSupervisor:
             if self.process is not None:
                 # Retire the previous reader before a different privacy choice takes effect.
                 await self._terminate()
+            if self.dependency is not None:
+                root = await self.dependency.verified_root()
+                executable = root / "bin" / "micyou-cli"
+            else:
+                executable = self.executable
             self.connection_state = {"state": "waiting", "client_type": None, "label": None, "ip": None, "count": None}
             self.mode = mode
             self.error = None
             try:
-                self._preflight()
+                if self.dependency is None:
+                    # Standalone supervisor callers can still use local fixtures.
+                    self._preflight()
                 env = os.environ.copy()
                 env.setdefault("HOME", str(Path.home()))
                 if sys.platform.startswith("linux"):
                     env = pipewire_child_environment(env, os.getuid())
                 self.process = await asyncio.create_subprocess_exec(
-                    str(self.executable), "serve", "--mode", mode, "--quiet",
+                    str(executable), "serve", "--mode", mode, "--quiet",
                     stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
                     env=env, start_new_session=True,
                 )
@@ -401,7 +560,18 @@ class ServerSupervisor:
 
 class Plugin:
     async def _main(self):
-        self.supervisor = ServerSupervisor()
+        self.dependency = DependencyLifecycle()
+        self.supervisor = ServerSupervisor(dependency=self.dependency)
+        self._shutdown_task = None
+        self.dependency.schedule()
+
+    async def get_dependency_status(self):
+        return self.dependency.status(self.supervisor.server_active())
+
+    async def retry_dependency(self):
+        if not self.supervisor.server_active():
+            self.dependency.schedule(retry=True)
+        return await self.get_dependency_status()
 
     async def start_server(self, mode, remember_clients=False):
         return await self.supervisor.start_server(mode, remember_clients=remember_clients)
@@ -425,5 +595,17 @@ class Plugin:
         return await self.supervisor.get_connection_details(mode, port)
 
     async def _unload(self):
-        if hasattr(self, "supervisor"):
+        if hasattr(self, "dependency"):
+            if self._shutdown_task is None:
+                self.dependency.close()
+                self._shutdown_task = asyncio.gather(self.supervisor.stop_server(), self.dependency.wait_closed())
+            await asyncio.shield(self._shutdown_task)
+        elif hasattr(self, "supervisor"):
             await self.supervisor.stop_server()
+
+    async def _uninstall(self):
+        # Decky unloads first, then calls this hook only on uninstall, and
+        # removes its package directory itself; it leaves the runtime alone.
+        await self._unload()
+        if hasattr(self, "dependency") and not self.supervisor.server_active():
+            await asyncio.to_thread(self.dependency.clean_runtime)

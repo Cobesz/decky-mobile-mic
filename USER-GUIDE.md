@@ -1,10 +1,14 @@
 # User guide
 
-Decky Mobile Mic controls MicYou's existing Linux microphone server in Game Mode. It is an experimental independent plugin. There is no public plugin ZIP or official store listing. The alpha is distributed as a wrapper kit that you assemble locally.
+Decky Mobile Mic controls MicYou's existing Linux microphone server in Game Mode. It is an experimental independent plugin, not a Decky Store listing. The alpha is a direct-install plugin ZIP; MicYou is set up separately by the plugin.
 
 ## Install an approved build
 
-Use a compatible Linux x86-64 system with Decky Loader. Check the wrapper kit's SHA-256 against its published checksum, then follow the [alpha assembly guide](docs/ALPHA.md). Enable Developer Mode and choose **Install Plugin from ZIP**, selecting the assembled ZIP, not the kit or GitHub source archive. The ZIP root stays `micyou-decky`; do not rename the plugin folder or delete its settings when upgrading.
+1. Get the approved alpha plugin ZIP and verify its SHA-256 against the published checksum. Do not select GitHub's generated source ZIP.
+2. With Decky Loader installed, enable Developer Mode and select **Install Plugin from ZIP File**, then choose the alpha ZIP without extracting it.
+3. Open **Decky Mobile Mic** while online. The plugin obtains the official MicYou Linux AppImage `v2.2.3` directly from upstream and checks the download before preparing MicYou locally. Wait until setup is ready before starting the server; no terminal is needed.
+
+Use a Linux x86-64 system. If the pinned CLI's `GLIBC_2.43` requirement is not met, a successful plugin installation does not make MicYou runnable. Exact SteamOS and Bazzite compatibility is not yet verified. The ZIP root stays `micyou-decky`; do not rename the plugin folder or delete its settings when upgrading. See the [alpha guide](docs/ALPHA.md) for release and compatibility details.
 
 ## Use your phone as a microphone
 
@@ -18,9 +22,11 @@ MicYou can listen on all network interfaces and advertise via mDNS. The native t
 
 ## Troubleshooting and rollback
 
+- If initial setup cannot finish, check that the host is online and the pinned upstream release is available, then reopen the plugin and follow its status. An unavailable or changed upstream download cannot be used. Do not substitute an unofficial copy or bypass verification.
+- If MicYou fails to start and the status reports a library incompatibility, the target may not satisfy the pinned CLI's requirements. Do not replace system libraries or disable SteamOS safeguards to work around it.
 - If the phone cannot connect, check the selected mode and that both devices are on the same network. Client isolation can prevent access. Do not open internet-facing ports to work around it.
 - If the client connects but you hear nothing, check microphone permission on the phone and input selection on the host. Disconnect and stop the server if you cannot determine where audio is routed.
 - If a new build fails, stop its server and reinstall a trusted previous build through Decky. Recheck that there is only one entry and preserve a private backup of the settings before any uninstall; uninstall behavior can vary by loader version. Do not share that backup.
-- To remove the plugin, stop the server, clear client history if you no longer want to retain it, then use Decky's uninstall control. Revoke any saved browser microphone permission and delete the kit or local ZIP if no longer needed. Do not assume uninstall reverses changes you made to firewall or audio settings.
+- To remove the plugin, stop the server, clear client history if you no longer want to retain it, then use Decky's uninstall control. The dependency is prepared in Decky-managed plugin runtime storage; cleanup of retained plugin data depends on the loader. Revoke any saved browser microphone permission and delete the downloaded plugin ZIP if no longer needed. Uninstall does not undo changes you made to firewall or audio settings.
 
 See the [README](README.md) for what has and has not been tested.

@@ -33,23 +33,21 @@ Native history uses a best-effort platform/IP label, not a permanent device iden
 
 ## Compatibility and verification
 
-The exact M11 candidate ZIP (SHA-256 `40cd2b9e6136cc176f5d5cb54dfa2e7634af751082ff823c26a5ff26f5385ddf`) was installed and read back on **Bazzite 44.20260919.0 / Decky Loader 3.3.0** on December 2, 2026. Runtime and plugin order showed exactly one `Decky Mobile Mic` entry and no legacy `MicYou` entry. The installed manifest and packaged files matched the ZIP, and both saved-history records were preserved. No MicYou CLI process was running, and the microphone server was not started for this check.
+The alpha requires an x86-64 Linux host with Decky Loader and internet access for initial MicYou setup. The pinned MicYou CLI references `GLIBC_2.43`; the library ABI available to the Decky child process must satisfy it. **The automatic setup and exact AppImage-derived runtime are not yet verified on SteamOS or Bazzite.** A standalone MicYou desktop app working on a host does not verify this setup.
 
-An earlier manual session reported Android native Wi-Fi status and audible Web-mode audio in Discord Mic Test. The audio result was user-reported; no recording was retained. The source screenshots and raw target readbacks are not included here, so those observations are not independently reproducible from this repository. **This evidence predates the alpha and does not validate the alpha kit or a local assembly.**
+An earlier, different build was installed on Bazzite 44.20260919.0 / Decky Loader 3.3.0, and a prior manual session reported Android native Wi-Fi status and audible Web-mode audio in Discord Mic Test. Those observations do not verify this alpha's installation, compatibility or audio. The underlying device evidence is not included in this repository.
 
 **Not verified:** iPad routes, external microphones/headsets, audible capture through native Wi-Fi, and game-specific voice chat.
 
 ## Install and use
 
-The alpha is distributed as a wrapper kit through the [GitHub release](https://github.com/Cobesz/decky-mobile-mic/releases): download the kit, obtain MicYou directly from upstream, and assemble your own Decky ZIP. The release page publishes the kit's SHA-256. See the [alpha assembly guide](docs/ALPHA.md).
+The alpha ZIP is a Decky installation package. It does not contain MicYou. On first setup, the plugin obtains the pinned official MicYou Linux AppImage directly from MicYou, checks it against its artifact lock and prepares the dependency locally. You do not need a terminal or a separate MicYou download on the Deck.
 
 To install the alpha:
 
-1. Install Decky Loader on a compatible SteamOS/Bazzite system.
-2. Obtain the wrapper kit and follow the alpha guide to assemble the **local installation ZIP**. Neither the kit nor GitHub's source-code ZIP is directly installable.
-3. In Decky, enable Developer Mode and select **Install Plugin from ZIP**.
-4. Open Decky Mobile Mic and choose **MicYou app / Wi-Fi** or **Phone browser / Web**.
-5. Start the server only when needed, then stop it when finished.
+1. Get the approved alpha plugin ZIP and check it against the separately published SHA-256. GitHub's automatically generated source ZIP is not installable.
+2. With Decky Loader installed, enable Developer Mode and choose **Install Plugin from ZIP File**. Select the alpha ZIP as downloaded.
+3. Open **Decky Mobile Mic** while online. Once MicYou is ready, select **MicYou app / Wi-Fi** or **Phone browser / Web** and start the server only when needed; stop it when finished.
 
 The ZIP root and Decky settings directory intentionally remain `micyou-decky` to preserve existing client history. Do not rename or delete that settings directory during a manual upgrade. The [user guide](USER-GUIDE.md) covers setup, troubleshooting and rollback.
 
@@ -62,7 +60,7 @@ The ZIP root and Decky settings directory intentionally remain `micyou-decky` to
 
 ## Development
 
-The UI is built with pnpm/Rollup and TypeScript. The CLI and required resources are extracted from a pinned official MicYou AppImage and recorded in `upstream/artifact-lock.json`.
+The UI is built with pnpm/Rollup and TypeScript. `upstream/artifact-lock.json` records the separately fetched AppImage and the expected MicYou files. See the [alpha guide](docs/ALPHA.md) for the developer packaging and frontend relinking routes.
 
 ```sh
 pnpm install --frozen-lockfile --ignore-scripts
@@ -75,7 +73,7 @@ The local suite uses fixtures. The real-input packaging check validates the ZIP 
 
 ## Upstream and licensing
 
-The bundled CLI is pinned to [MicYou](https://github.com/MicYou-Dev/MicYou) `v2.2.3` at commit `4bd5d9f31baf4eba2c66fcfc8036304069dcf1de`. `SOURCE.json` in the ZIP records upstream and wrapper provenance; the package also includes the upstream license and resource notices.
+The separately fetched dependency is pinned to [MicYou](https://github.com/MicYou-Dev/MicYou) `v2.2.3` at commit `4bd5d9f31baf4eba2c66fcfc8036304069dcf1de`. `SOURCE.json` records wrapper and dependency provenance. The ZIP includes applicable wrapper/frontend notices, build inputs, the pinned Decky API source, and MicYou's upstream license text for reference; it does not redistribute the upstream binary or its resources.
 
 The original Decky Mobile Mic wrapper is licensed under the [MIT License](LICENSE), copyright Cobesz. Third-party components retain their own licenses. See [Third-party notices](THIRD_PARTY_NOTICES.md) for the separate obligations of the template, compiled frontend and native MicYou payload.
 

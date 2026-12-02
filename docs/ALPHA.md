@@ -1,53 +1,49 @@
-# Experimental alpha: assemble your own Decky ZIP
+# Experimental alpha: install the Decky ZIP
 
-**The download is a wrapper kit, not a Decky installation ZIP.** It contains the wrapper frontend and its rebuild sources, but no MicYou executable or AppImage. The ZIP made from it is for your own installation, not for redistribution. A kit marked `PRIVATE PREVIEW` is not a public release.
+**The approved alpha ZIP installs directly in Decky.** It contains the plugin, compiled frontend and rebuild sources, but not the MicYou executable or AppImage. A local candidate build is not a public release.
 
-## Build and install your personal copy
+## Install and start
 
-1. Extract the kit and open a terminal in `decky-mobile-mic-alpha-kit`. Use a normal user account, not `root` or `sudo`. You need Python 3 and `unsquashfs` (the `squashfs-tools` package on most Linux systems; `squashfs` on macOS with Homebrew). If the tools aren't available on your Deck, do the assembly on a separate Linux or Mac workstation and transfer only the finished ZIP. Don't modify SteamOS's read-only system installation for this.
-2. Download the pinned **official MicYou AppImage directly from MicYou**, then assemble it locally:
+1. Get the approved alpha ZIP and check it against the separately published SHA-256. Do not select GitHub's generated source ZIP.
+2. With Decky Loader installed, enable Developer Mode and select **Decky → Settings → Developer → Install Plugin from ZIP File**. Choose the alpha ZIP without extracting it.
+3. Open **Decky Mobile Mic** while online. The plugin obtains the pinned official MicYou Linux AppImage `v2.2.3` directly from upstream, verifies it against the lock and prepares the dependency in its Decky runtime directory. When ready, choose a connection mode and start the server only when needed. Stop it when finished. No terminal, manual assembly or separate MicYou download is needed.
 
-   ```sh
-   curl --fail --location --proto '=https' --proto-redir '=https' \
-     --output MicYou-Linux-2.2.3.AppImage \
-     https://github.com/MicYou-Dev/MicYou/releases/download/v2.2.3/MicYou-Linux-2.2.3.AppImage
-   python3 scripts/assemble-alpha.py --appimage MicYou-Linux-2.2.3.AppImage \
-     --output decky-mobile-mic-local-alpha.zip
-   ```
+First setup downloads about 132 MB. Only after the full download matches its pinned size and SHA-256 does the plugin run the verified AppImage runtime in extraction mode, as the normal Decky plugin user. It never mounts the image, launches its desktop application, or starts the MicYou server during setup. It verifies all five extracted files separately and caches them in Decky's plugin runtime directory. No FUSE, `unsquashfs`, package manager, or system modification is needed; the installer uses the OS's existing `/usr/bin/python3` and Decky's Python 3.11 or newer.
 
-   Assembly checks the AppImage's locked size and SHA-256, extracts five exact allowlisted files using `unsquashfs`, then verifies each file again. It does not execute MicYou, download anything itself, or write into Decky's plugin directory. Never run the AppImage to perform this assembly. Decky's backend does not fetch or extract any external payload.
-3. On the Deck, use **Decky → Settings → Developer → Install Plugin from ZIP File** (enable Developer Mode first) and select `decky-mobile-mic-local-alpha.zip`, not the original kit. Use a trusted LAN; see [USER-GUIDE.md](../USER-GUIDE.md).
-
-The pinned executable is Linux x86-64 and references `GLIBC_2.43`; the assembly workstation need not run it, but the target must supply the required library ABI. A successful assembly does not establish that it runs on your SteamOS/Bazzite build, that a phone connects, or that audio is audible. A running official desktop AppImage alone does not establish Decky-child compatibility.
+The pinned executable needs Linux x86-64 and glibc 2.43 or newer. The exact automatic setup is not yet verified on SteamOS or Bazzite. Installation alone does not establish that the dependency runs, that a phone connects, or that audio is audible. A working standalone MicYou desktop AppImage also does not establish Decky-child compatibility. Initial setup requires upstream availability; an unavailable or changed artifact cannot be used. See the [user guide](../USER-GUIDE.md) for trusted-LAN use, troubleshooting and removal.
 
 ## Source and relinking the frontend
 
-The bundle incorporates `@decky/api` 1.1.3, under the [GNU LGPL 2.1](../licenses/decky-api-LGPL-2.1.txt). The kit ships its complete pinned tracked source and build files in `vendor/decky-api/`. npm's `gitHead` for that exact package is `d1b7f16070777a0ada939cbacd3606eeba0574f5`, the `loader-api` `v1.1.3` tag; the kit builder verifies that the installed npm TypeScript sources and the JavaScript cited in the sourcemap match the corresponding inputs. The kit includes the wrapper source, lockfile, build config, sourcemap and [notices](../THIRD_PARTY_NOTICES.md). You may modify the combined frontend for your own use and reverse engineer it to debug those modifications, without restriction from this project; the library itself remains licensed under the LGPL.
+The bundle incorporates `@decky/api` 1.1.3, under the [GNU LGPL 2.1](../licenses/decky-api-LGPL-2.1.txt). The ZIP ships its complete pinned tracked source and build files in `vendor/decky-api/`. npm's `gitHead` for that exact package is `d1b7f16070777a0ada939cbacd3606eeba0574f5`, the `loader-api` `v1.1.3` tag. The packager compares the installed npm TypeScript sources with that source tree, and checks that the bundle's sourcemap identifies the installed API JavaScript. The ZIP includes the wrapper source, lockfile, build config, sourcemap and [notices](../THIRD_PARTY_NOTICES.md). You may modify the combined frontend for your own use and reverse engineer it to debug those modifications without restriction from this project; the library itself remains licensed under the LGPL.
 
-To rebuild with a modified Decky API, use Node.js and pnpm `10.34.9` (the tool version used by CI). Start in a freshly extracted kit, install the locked wrapper dependencies with `pnpm install --frozen-lockfile --ignore-scripts`, and edit `vendor/decky-api/src/`. Then run:
+The following is optional developer tooling, not part of installation. Keep the original ZIP. On a build workstation with Node.js, Python 3 and pnpm `10.34.9`, extract a fresh copy, enter its `micyou-decky` directory, install the locked wrapper dependencies with `pnpm install --frozen-lockfile --ignore-scripts`, and edit `vendor/decky-api/src/`. Then run (this assumes the original ZIP was kept two directories above the extracted root):
 
 ```sh
+(
+set -e
 pnpm --dir vendor/decky-api install --frozen-lockfile --ignore-scripts
 pnpm --dir vendor/decky-api exec tsc --project tsconfig.json --types react,react-router
-# Replace only the kit's npm symlink; do not write into pnpm's shared store.
-test -L node_modules/@decky/api && unlink node_modules/@decky/api && \
-  ln -s ../../vendor/decky-api node_modules/@decky/api
+# Replace only the extracted copy's npm symlink; do not write into pnpm's store.
+test -L node_modules/@decky/api
+unlink node_modules/@decky/api
+ln -s ../../vendor/decky-api node_modules/@decky/api
 pnpm build
-python3 scripts/assemble-alpha.py --appimage MicYou-Linux-2.2.3.AppImage \
-  --output decky-mobile-mic-local-relinked.zip
+python3 scripts/package-plugin.py --relink-from ../../decky-mobile-mic-alpha.zip \
+  --relinked-dist dist --output ../../decky-mobile-mic-local-relinked.zip
+)
 ```
 
-The install ZIP uses your rebuilt `dist/index.js`; the AppImage verification remains unchanged. `KIT-SOURCE.json` describes the original kit and is not a checksum claim for any locally modified files.
+Adjust the original ZIP path and filename to match your copy. The local ZIP uses your rebuilt `dist/index.js` and sourcemap without changing the backend or runtime artifact lock. Its `SOURCE.json` marks it as locally relinked and checksums what it ships; its bundled source files remain those of the original ZIP, not the edits in your working copy. Keep your modified source separately. Do not present the modified build as an official candidate.
 
 ## Maintainer gates (not a publication authorization)
 
-- Confirm copyright and permission for the original wrapper; add its tracked license and confirm inherited notices. The wrapper and separately executed upstream program are treated as separate components; don't depend on the MicYou Plugin Exception for permission to convey the CLI.
-- Build the distributable **kit only**, from the frozen alpha tag. Build in a reviewed checkout with the same Node/pnpm versions as CI, a Decky `loader-api` checkout pinned at `v1.1.3`, and the MicYou checkout at `v2.2.3` (used only to copy its exact license text):
+- Build from a reviewed clean alpha commit with frozen dependencies. Use local Git checkouts of Decky `loader-api` at `v1.1.3` and MicYou with its locked `v2.2.3` tag (the latter supplies only the exact license text):
 
   ```sh
-  python3 scripts/package-alpha-kit.py --decky-api-source /path/to/loader-api \
-    --micyou-source /path/to/MicYou --output /existing/output/decky-mobile-mic-alpha-kit.zip
+  python3 scripts/package-plugin.py --source-commit "$APPROVED_COMMIT" \
+    --decky-api-source ../loader-api --micyou-source ../MicYou \
+    --output ../decky-mobile-mic-alpha.zip
   ```
 
-  `--private-preview` is for local review before those release gates. Verify the kit hash and inventory, test relinking and local assembly using the exact official AppImage, and test installation and audio separately on the named target before advertising compatibility. Never upload the assembled ZIP, AppImage, or existing developer ZIP as the alpha kit.
-- A **bundled CLI ZIP** remains a separate decision under [GPLv3 §6](https://www.gnu.org/licenses/gpl-3.0.html#section6). The upstream [tagged source](https://github.com/MicYou-Dev/MicYou/tree/4bd5d9f31baf4eba2c66fcfc8036304069dcf1de) has a locked Cargo workspace and the [sidecar build recipe](https://github.com/MicYou-Dev/MicYou/blob/4bd5d9f31baf4eba2c66fcfc8036304069dcf1de/tauri-app/prepare-sidecars.js), not all model production inputs. [The upstream merge](https://github.com/MicYou-Dev/MicYou/pull/366) identifies the external `libmicyou` model toolchain. At [the inspected `libmicyou` commit](https://github.com/OrientCOMPASS/libmicyou/tree/0b2ba8859de17c1ec19a53b6d14a4db1e4939063), the `aec7.mcy` and `purevox6.mcy` Git blobs match the release tree, and the original ONNX files and compiler are present. That repo has no detected repo-wide license; do not mirror the compiler without documented rights, verify generation and model provenance, and obtain any missing permissions. The embedded `alpine.min.js` is byte-identical to npm `alpinejs@3.14.8/dist/cdn.min.js` ([corresponding source tag](https://github.com/alpinejs/alpine/tree/e85716dd46d205937b414b97b9a39c06c96ca8)); include its upstream MIT notice and audit transitive embedded components. A model file match or release tag is not full Corresponding Source or notice coverage. Request the exact release build environment, generation recipe/license and component notices from upstream, or make and separately clear a reproducible licensed source build. Until then, prefer local assembly.
+  `APPROVED_COMMIT` is the full reviewed commit SHA at `HEAD`. No Git tag or remote release is created. Verify the archive inventory, SHA-256 and relink route, then test the exact ZIP and runtime dependency on the named target before advertising compatibility. The historical kit, personal assembly and developer ZIP scripts are developer-only; none of those outputs is the direct-install alpha deliverable.
+- The alpha ZIP must not contain a MicYou executable, AppImage or extracted payload. This does not resolve source or notice requirements for separate binary redistribution. See [Releases](RELEASING.md) for the release gates and historical native-payload review.

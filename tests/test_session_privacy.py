@@ -6,7 +6,7 @@ import unittest
 from contextlib import ExitStack
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from plugin.main import Plugin
 
@@ -15,11 +15,22 @@ class SessionPrivacyTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         stack = ExitStack()
         self.addCleanup(stack.close)
-        root = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+        root = Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve()
         self.history_path = root / "micyou-client-history.json"
-        stack.enter_context(patch.dict(os.environ, {"DECKY_PLUGIN_SETTINGS_DIR": str(root)}))
+        runtime = root.parent / (root.name + "-runtime")
+        runtime.mkdir()
+        self.addCleanup(runtime.rmdir)
+        stack.enter_context(patch.dict(os.environ, {
+            "DECKY_PLUGIN_SETTINGS_DIR": str(root), "DECKY_PLUGIN_RUNTIME_DIR": str(runtime),
+        }))
+        manager = Mock()
+        manager.ensure.return_value = root
+        manager.verified_root.return_value = root
+        stack.enter_context(patch("plugin.main.DependencyManager", return_value=manager))
         self.plugin = Plugin()
         await self.plugin._main()
+        self.addAsyncCleanup(self.plugin._unload)
+        await asyncio.wait_for(self.plugin.dependency.task, timeout=2)
         self.supervisor = self.plugin.supervisor
         stack.enter_context(patch.object(self.supervisor, "_preflight"))
         stack.enter_context(patch("plugin.main.pipewire_child_environment", side_effect=lambda env, uid: env))

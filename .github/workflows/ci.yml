@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: ['**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Python tests and frontend build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13.18'
+      - name: Run Python tests (fixture package inputs)
+        run: bash scripts/ci-run-python-tests.sh
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.23.0'
+          package-manager-cache: false
+      - name: Install pinned pnpm and locked dependencies
+        run: |
+          npm install --global --ignore-scripts pnpm@10.34.9
+          pnpm install --frozen-lockfile --ignore-scripts
+      - name: Build frontend
+        run: |
+          pnpm exec tsc --noEmit
+          pnpm build
+          test -s dist/index.js
+      - name: Check exact developer ZIP with real locked inputs
+        # Never fetch or package upstream binaries on a PR or ordinary push.
+        if: github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y squashfs-tools=1:4.6.1-1build1
+          python3 scripts/ci-check-exact-package.py

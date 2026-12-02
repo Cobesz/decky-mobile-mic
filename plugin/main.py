@@ -1,0 +1,429 @@
+"""Thin supervisor for the bundled MicYou CLI; no shell or global process lookup."""
+import asyncio
+import json
+import os
+import re
+import signal
+import socket
+import stat
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+
+def pipewire_child_environment(inherited, uid, runtime_root="/run/user"):
+    """Return an environment with a validated per-user PipeWire runtime dir."""
+    env = dict(inherited)
+    runtime = env.get("XDG_RUNTIME_DIR")
+    if runtime:
+        path = Path(runtime)
+        if not path.is_absolute():
+            raise RuntimeError(f"Invalid XDG_RUNTIME_DIR {path}: path must be absolute")
+        try:
+            info = path.stat()
+        except OSError as exc:
+            raise RuntimeError(f"Invalid XDG_RUNTIME_DIR {path}: {exc}") from exc
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != uid or stat.S_IMODE(info.st_mode) != 0o700:
+            raise RuntimeError(f"Invalid XDG_RUNTIME_DIR {path}: expected directory owned by UID {uid} with mode 0700")
+    else:
+        path = Path(runtime_root) / str(uid)
+        try:
+            info = path.stat()
+        except OSError as exc:
+            raise RuntimeError(f"PipeWire runtime directory unavailable at {path}: {exc}") from exc
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != uid or stat.S_IMODE(info.st_mode) != 0o700:
+            raise RuntimeError(f"Invalid PipeWire runtime directory {path}: expected directory owned by UID {uid} with mode 0700")
+        env["XDG_RUNTIME_DIR"] = str(path)
+    return env
+
+
+class ServerSupervisor:
+    MODES = {"wifi", "web"}
+    STOP_TIMEOUT = 3
+
+    def __init__(self, plugin_dir=None):
+        package_root = os.environ.get("DECKY_PLUGIN_DIR") or Path(__file__).resolve().parent.parent
+        self.plugin_dir = Path(plugin_dir or package_root).resolve()
+        settings_dir = os.environ.get("DECKY_PLUGIN_SETTINGS_DIR")
+        self.history_path = Path(settings_dir) / "micyou-client-history.json" if settings_dir else None
+        self.persistence_available = self.history_path is not None
+        self.history_write_blocked = False
+        self.history_warning = None
+        self.client_history = self._load_history()
+        self.process = None
+        self.mode = None
+        self.error = None
+        self.connection_state = {"state": "waiting", "client_type": None, "label": None, "ip": None, "count": None}
+        self._stdout_task = None
+        self._lock = asyncio.Lock()
+
+    def _block_history_writes(self, warning):
+        self.history_write_blocked = True
+        self.persistence_available = False
+        self.history_warning = warning
+
+    def _load_history(self):
+        if not self.history_path:
+            return []
+        try:
+            raw = self.history_path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return []
+        except (OSError, UnicodeError) as exc:
+            self._block_history_writes(
+                f"Saved client history could not be read; refusing to overwrite it ({type(exc).__name__})."
+            )
+            return []
+        try:
+            data = json.loads(raw)
+        except (ValueError, TypeError):
+            self._block_history_writes("Saved client history is malformed; refusing to overwrite the file.")
+            return []
+        if not isinstance(data, dict) or data.get("version") != 1 or not isinstance(data.get("clients"), list):
+            self._block_history_writes("Saved client history has an unsupported format; refusing to overwrite the file.")
+            return []
+        rows = []
+        invalid_row = False
+        for row in data["clients"]:
+            if (isinstance(row, dict) and row.get("client_type") in ("native", "web")
+                    and isinstance(row.get("key"), str) and isinstance(row.get("first_seen"), int)
+                    and isinstance(row.get("last_seen"), int) and isinstance(row.get("alias", ""), str)):
+                rows.append({k: row[k] for k in ("key", "client_type", "label", "ip", "first_seen", "last_seen", "alias") if k in row})
+            else:
+                invalid_row = True
+        if invalid_row:
+            self._block_history_writes("Saved client history contains invalid entries; refusing to overwrite the file.")
+        return rows
+
+    def _save_history(self):
+        if not self.history_path or self.history_write_blocked:
+            return False
+        tmp = None
+        try:
+            self.history_path.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", delete=False,
+                                             dir=self.history_path.parent, prefix=".mic-history-") as handle:
+                tmp = Path(handle.name)
+                os.fchmod(handle.fileno(), 0o600)
+                json.dump({"version": 1, "clients": self.client_history}, handle)
+            os.replace(tmp, self.history_path)
+            tmp = None
+            self.persistence_available = True
+            self.history_warning = None
+            return True
+        except OSError:
+            self.persistence_available = False
+            self.history_warning = "Client history could not be saved; existing data was not replaced."
+            return False
+        finally:
+            if tmp is not None:
+                try:
+                    tmp.unlink(missing_ok=True)
+                except OSError:
+                    pass
+
+    def get_client_history(self):
+        rows = []
+        for row in self.client_history:
+            item = dict(row, online=False)
+            if self.process and self.process.returncode is None and self.connection_state.get("state") == "connected":
+                if row["client_type"] == "native" and self.connection_state.get("client_type") == "native":
+                    item["online"] = (row.get("ip") == self.connection_state.get("ip")
+                                       and row.get("label") == self.connection_state.get("label"))
+                elif row["client_type"] == "web" and self.connection_state.get("client_type") == "web":
+                    item["online"] = True
+                    item["count"] = self.connection_state.get("count", 0)
+            rows.append(item)
+        return rows
+
+    def set_client_alias(self, key, alias):
+        if self.history_write_blocked:
+            raise RuntimeError(self.history_warning or "Saved client history is invalid; refusing to overwrite it.")
+        if not isinstance(alias, str) or len(alias) > 80:
+            raise ValueError("alias must be a string of at most 80 characters")
+        for row in self.client_history:
+            if row["key"] == key:
+                previous_alias = row["alias"]
+                row["alias"] = alias.strip()
+                if self.history_path and not self._save_history():
+                    row["alias"] = previous_alias
+                    raise RuntimeError(self.history_warning or "Client history could not be saved.")
+                return self.get_client_history()
+        raise ValueError("unknown client history key")
+
+    def clear_client_history(self):
+        if self.history_write_blocked:
+            raise RuntimeError(self.history_warning or "Saved client history is invalid; refusing to overwrite it.")
+        previous_history = self.client_history
+        self.client_history = []
+        if self.history_path and not self._save_history():
+            self.client_history = previous_history
+            raise RuntimeError(self.history_warning or "Client history could not be saved.")
+        return []
+
+    def _remember_client(self, state):
+        if self.history_write_blocked:
+            return
+        if state.get("client_type") == "native":
+            ip = state.get("ip") or ""
+            label = state.get("label") or "MicYou Mobile"
+            key = "native:" + label + ":" + ip
+            row = next((r for r in self.client_history if r["key"] == key), None)
+            if row is None:
+                row = {"key": key, "client_type": "native", "label": label, "ip": ip, "first_seen": int(time.time()), "last_seen": int(time.time()), "alias": ""}
+                self.client_history.append(row)
+            else:
+                row.update(label=state.get("label"), ip=ip, last_seen=int(time.time()))
+        elif state.get("client_type") == "web" and state.get("count", 0) > 0:
+            row = next((r for r in self.client_history if r["key"] == "web"), None)
+            now = int(time.time())
+            if row is None:
+                self.client_history.append({"key": "web", "client_type": "web", "label": "Browser clients", "first_seen": now, "last_seen": now, "alias": ""})
+            else:
+                row["last_seen"] = now
+        self._save_history()
+
+    @property
+    def executable(self):
+        return self.plugin_dir / "bin" / "micyou-cli"
+
+    def _preflight(self):
+        binary = self.executable
+        resources = self.plugin_dir / "lib" / "micyou" / "resources"
+        if not binary.is_file() or not os.access(binary, os.X_OK):
+            raise RuntimeError(f"MicYou CLI missing or not executable at {binary}; package bin/micyou-cli")
+        if not resources.is_dir() or not os.access(resources, os.R_OK):
+            raise RuntimeError(f"MicYou resources missing/unreadable at {resources}; package lib/micyou/resources")
+
+    async def start_server(self, mode, remember_clients=False):
+        if mode not in self.MODES:
+            raise ValueError("mode must be 'wifi' or 'web'")
+        if type(remember_clients) is not bool:
+            raise ValueError("remember_clients must be a boolean")
+        async with self._lock:
+            if self.process and self.process.returncode is None:
+                raise RuntimeError("MicYou server is already running")
+            if self.process is not None:
+                # Retire the previous reader before a different privacy choice takes effect.
+                await self._terminate()
+            self.connection_state = {"state": "waiting", "client_type": None, "label": None, "ip": None, "count": None}
+            self.mode = mode
+            self.error = None
+            try:
+                self._preflight()
+                env = os.environ.copy()
+                env.setdefault("HOME", str(Path.home()))
+                if sys.platform.startswith("linux"):
+                    env = pipewire_child_environment(env, os.getuid())
+                self.process = await asyncio.create_subprocess_exec(
+                    str(self.executable), "serve", "--mode", mode, "--quiet",
+                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+                    env=env, start_new_session=True,
+                )
+                # The choice belongs to this child, never to the next start.
+                self._stdout_task = asyncio.create_task(self._read_stdout(
+                    self.process, remember_clients=remember_clients and self.history_path is not None,
+                ))
+                await asyncio.sleep(0.05)
+                if self.process.returncode is not None:
+                    raise RuntimeError(f"MicYou CLI exited during startup (code {self.process.returncode})")
+                return await self.get_status()
+            except Exception as exc:
+                self.error = str(exc)
+                if self.process and self.process.returncode is None:
+                    await self._terminate()
+                raise
+
+    async def _read_stdout(self, proc, *, remember_clients=False):
+        pending = bytearray()
+        discarding_oversized_line = False
+        try:
+            while True:
+                chunk = await proc.stdout.read(4096)
+                if not chunk:
+                    break
+                parts = chunk.split(b"\n")
+                for index, part in enumerate(parts):
+                    terminated = index < len(parts) - 1
+                    if discarding_oversized_line:
+                        if terminated:
+                            discarding_oversized_line = False
+                        continue
+                    if len(pending) + len(part) > 4096:
+                        self._clear_connection_state("unknown")
+                        pending.clear()
+                        discarding_oversized_line = not terminated
+                        continue
+                    pending.extend(part)
+                    # A chunk ending in newline terminates each preceding part.
+                    # The final part remains buffered for the next read.
+                    if index < len(parts) - 1:
+                        self._parse_connection_line(
+                            pending.decode("utf-8", errors="replace").rstrip("\r"),
+                            remember_clients=remember_clients,
+                        )
+                        pending.clear()
+        except (asyncio.CancelledError, OSError):
+            pass
+
+    def _clear_connection_state(self, state="waiting"):
+        self.connection_state = {"state": state, "client_type": None, "label": None, "ip": None, "count": None}
+
+    def _parse_connection_line(self, line, *, remember_clients=True):
+        if line == "[mic] disconnected":
+            if self.connection_state["client_type"] == "web" and self.connection_state["count"] == 0:
+                self._clear_connection_state("disconnected")
+                self.connection_state.update({"client_type": "web", "count": 0})
+            else:
+                self._clear_connection_state("disconnected")
+        elif line.startswith("[mic] disconnected"):
+            self._clear_connection_state("unknown")
+        elif line.startswith("[web] clients"):
+            match = re.fullmatch(r"\[web\] clients: ([0-9]+)", line)
+            if not match:
+                self._clear_connection_state("unknown")
+                return
+            count = int(match.group(1))
+            self.connection_state = {"state": "connected" if count else "disconnected", "client_type": "web", "label": None, "ip": None, "count": count}
+            if count and remember_clients:
+                self._remember_client(self.connection_state)
+        elif line.startswith("[mic] connected"):
+            if line == "[mic] connected: Web Browser (browser)":
+                return
+            match = re.fullmatch(r"\[mic\] connected: (.+) \(([^()]+)\)", line)
+            if not match:
+                self._clear_connection_state("unknown")
+                return
+            label, ip = match.groups()
+            client_type = "native"
+            self.connection_state = {"state": "connected", "client_type": client_type, "label": label, "ip": ip, "count": None}
+            if remember_clients:
+                self._remember_client(self.connection_state)
+
+    async def _terminate(self):
+        proc = self.process
+        stop_requested = False
+        try:
+            if proc and proc.returncode is None:
+                stop_requested = True
+                try:
+                    os.killpg(proc.pid, signal.SIGINT)
+                except ProcessLookupError:
+                    pass
+                try:
+                    await asyncio.wait_for(proc.wait(), self.STOP_TIMEOUT)
+                except asyncio.TimeoutError:
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    await proc.wait()
+            elif proc:
+                await proc.wait()
+            if proc and proc.returncode and not stop_requested:
+                self.error = self.error or f"MicYou CLI exited unexpectedly (code {proc.returncode})"
+        finally:
+            self.process = None
+            self.mode = None
+            self._clear_connection_state()
+            reader = self._stdout_task
+            self._stdout_task = None
+            if reader and not reader.done():
+                reader.cancel()
+            if reader:
+                await asyncio.gather(reader, return_exceptions=True)
+
+    async def stop_server(self):
+        async with self._lock:
+            await self._terminate()
+            self.mode = None
+            return await self.get_status()
+
+    async def get_status(self):
+        if self.process and self.process.returncode is None:
+            return {"status": "running", "mode": self.mode, "error": None, "connection": self.connection_state,
+                    "history_persistence_available": self.persistence_available, "history_warning": self.history_warning}
+        if self.process:
+            returncode = self.process.returncode
+            if returncode:
+                self.error = f"MicYou CLI exited unexpectedly (code {returncode})"
+            self.mode = None
+        if self.process is not None:
+            self.connection_state = {"state": "waiting", "client_type": None, "label": None, "ip": None, "count": None}
+        return {"status": "error" if self.error else "stopped", "mode": None, "error": self.error,
+                "connection": self.connection_state, "history_persistence_available": self.persistence_available,
+                "history_warning": self.history_warning}
+
+    def _configured_port(self, mode):
+        default = 8554 if mode == "wifi" else 8443
+        config_root = Path(os.environ.get("XDG_CONFIG_HOME") or (Path.home() / ".config"))
+        config_path = config_root / "micyou" / "server.json"
+        try:
+            with config_path.open(encoding="utf-8") as config_file:
+                config = json.load(config_file)
+        except (OSError, ValueError):
+            return default
+        key = "port" if mode == "wifi" else "webPort"
+        value = config.get(key, default) if isinstance(config, dict) else default
+        if isinstance(value, bool):
+            raise ValueError(f"{key} in {config_path} must be an integer port")
+        try:
+            value = int(value)
+        except (TypeError, ValueError):
+            raise ValueError(f"{key} in {config_path} must be an integer port")
+        if not 1 <= value <= 65535:
+            raise ValueError(f"{key} in {config_path} must be between 1 and 65535")
+        return value
+
+    async def get_connection_details(self, mode=None, port=None):
+        mode = mode or self.mode
+        if mode not in self.MODES:
+            raise ValueError("mode must be 'wifi' or 'web'")
+        port = self._configured_port(mode) if port is None else port
+        if isinstance(port, bool):
+            raise ValueError("port must be an integer between 1 and 65535")
+        try:
+            port = int(port)
+        except (TypeError, ValueError):
+            raise ValueError("port must be an integer between 1 and 65535")
+        if not 1 <= port <= 65535:
+            raise ValueError("port must be between 1 and 65535")
+        records = socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)
+        host = next((record[4][0] for record in records if not record[4][0].startswith("127.")), None)
+        if not host:
+            raise RuntimeError("No non-loopback IPv4 LAN address found")
+        if mode == "wifi":
+            return {"mode": mode, "host": host, "port": int(port)}
+        url = f"https://{host}:{int(port)}"
+        return {"mode": mode, "host": host, "port": int(port), "url": url}
+
+
+class Plugin:
+    async def _main(self):
+        self.supervisor = ServerSupervisor()
+
+    async def start_server(self, mode, remember_clients=False):
+        return await self.supervisor.start_server(mode, remember_clients=remember_clients)
+
+    async def stop_server(self):
+        return await self.supervisor.stop_server()
+
+    async def get_status(self):
+        return await self.supervisor.get_status()
+
+    async def get_client_history(self):
+        return self.supervisor.get_client_history()
+
+    async def set_client_alias(self, key, alias):
+        return self.supervisor.set_client_alias(key, alias)
+
+    async def clear_client_history(self):
+        return self.supervisor.clear_client_history()
+
+    async def get_connection_details(self, mode=None, port=None):
+        return await self.supervisor.get_connection_details(mode, port)
+
+    async def _unload(self):
+        if hasattr(self, "supervisor"):
+            await self.supervisor.stop_server()

@@ -1,0 +1,115 @@
+import asyncio
+import json
+import os
+import tempfile
+import unittest
+from contextlib import ExitStack
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+from plugin.main import Plugin
+
+
+class SessionPrivacyTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        root = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+        self.history_path = root / "micyou-client-history.json"
+        stack.enter_context(patch.dict(os.environ, {"DECKY_PLUGIN_SETTINGS_DIR": str(root)}))
+        self.plugin = Plugin()
+        await self.plugin._main()
+        self.supervisor = self.plugin.supervisor
+        stack.enter_context(patch.object(self.supervisor, "_preflight"))
+        stack.enter_context(patch("plugin.main.pipewire_child_environment", side_effect=lambda env, uid: env))
+        self.spawn = stack.enter_context(patch("plugin.main.asyncio.create_subprocess_exec", side_effect=self.fake_child))
+        self.addAsyncCleanup(self.finish_child)
+
+    @staticmethod
+    async def fake_child(*args, **kwargs):
+        return SimpleNamespace(stdout=asyncio.StreamReader(), returncode=None, wait=AsyncMock(return_value=0))
+
+    async def finish_child(self):
+        proc = self.supervisor.process
+        if proc is not None:
+            proc.stdout.feed_eof()
+            proc.returncode = 0
+        await self.plugin.stop_server()
+
+    async def report(self, line):
+        self.supervisor.process.stdout.feed_data(line.encode() + b"\n")
+        self.supervisor.process.stdout.feed_eof()
+        await asyncio.wait_for(self.supervisor._stdout_task, timeout=1)
+        return (await self.plugin.get_status())["connection"]
+
+    async def test_default_native_and_web_keep_live_status_without_creating_history(self):
+        for mode, line, field, value in (
+            ("wifi", "[mic] connected: MicYou Android (192.0.2.9)", "ip", "192.0.2.9"),
+            ("web", "[web] clients: 1", "count", 1),
+        ):
+            with self.subTest(mode=mode):
+                await self.plugin.start_server(mode)
+                self.assertEqual((await self.report(line))[field], value)
+                self.assertEqual(await self.plugin.get_client_history(), [])
+                self.assertFalse(self.history_path.exists())
+                await self.finish_child()
+
+    async def test_opt_in_persists_only_for_that_launch_and_preserves_existing_rows(self):
+        await self.plugin.start_server("wifi", True)
+        await self.report("[mic] connected: MicYou iOS (192.0.2.2)")
+        rows = await self.plugin.get_client_history()
+        await self.plugin.set_client_alias(rows[0]["key"], "Phone")
+        saved = self.history_path.read_bytes()
+        self.assertEqual(self.history_path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(json.loads(saved)["clients"][0]["ip"], "192.0.2.2")
+        await self.finish_child()
+
+        await self.plugin.start_server("wifi")
+        with self.assertRaisesRegex(RuntimeError, "already running"):
+            await self.plugin.start_server("wifi", True)
+        await self.report("[mic] connected: MicYou iOS (192.0.2.3)")
+        self.assertEqual(self.history_path.read_bytes(), saved)
+        self.assertEqual([row["alias"] for row in await self.plugin.get_client_history()], ["Phone"])
+        await self.finish_child()
+
+        await self.plugin.start_server("web", True)
+        await self.report("[web] clients: 2")
+        await self.finish_child()
+        opted_in = self.history_path.read_bytes()
+        self.assertEqual([row["client_type"] for row in json.loads(opted_in)["clients"]], ["native", "web"])
+        await self.plugin.start_server("web", False)
+        await self.report("[web] clients: 3")
+        self.assertEqual(self.history_path.read_bytes(), opted_in)
+        self.assertEqual(await self.plugin.clear_client_history(), [])
+        self.assertEqual(json.loads(self.history_path.read_bytes())["clients"], [])
+
+    async def test_restart_retires_reader_of_exited_opted_in_child(self):
+        await self.plugin.start_server("wifi", True)
+        old = self.supervisor.process
+        old_reader = self.supervisor._stdout_task
+        old.returncode = 0
+        await self.plugin.start_server("web")
+        self.assertTrue(old_reader.done())
+        old.stdout.feed_data(b"[mic] connected: MicYou iOS (192.0.2.2)\n")
+        self.assertEqual((await self.report("[web] clients: 1"))["client_type"], "web")
+        self.assertFalse(self.history_path.exists())
+
+    async def test_non_boolean_does_not_spawn_or_write(self):
+        for value in ("true", 1, None):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "must be a boolean"):
+                await self.plugin.start_server("wifi", value)
+        self.spawn.assert_not_called()
+        self.assertFalse(self.history_path.exists())
+
+
+class SessionPrivacyUiContractTests(unittest.TestCase):
+    def test_ui_defaults_to_no_consent_and_no_recording_and_keeps_stop_available(self):
+        source = (Path(__file__).parents[1] / "src" / "index.tsx").read_text(encoding="utf-8")
+        self.assertIn("[trustedNetwork, setTrustedNetwork] = useState(false)", source)
+        self.assertIn("[rememberClients, setRememberClients] = useState(false)", source)
+        handler = source.split("const toggleServer =", 1)[1].split("const connection =", 1)[0]
+        self.assertLess(handler.index("action(stopServer)"), handler.index("if (!mode || !trustedNetwork) return"))
+        self.assertLess(handler.index("setTrustedNetwork(false)"), handler.index("startServer(mode, saveHistory)"))
+        self.assertLess(handler.index("setRememberClients(false)"), handler.index("startServer(mode, saveHistory)"))
+        self.assertIn("rememberClients && status.history_persistence_available", handler)

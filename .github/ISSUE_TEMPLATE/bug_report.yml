@@ -1,0 +1,37 @@
+name: Bug report
+description: Report a problem with Decky Mobile Mic.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Search existing issues first. Do not report suspected vulnerabilities here; see the repository's [security policy](https://github.com/Cobesz/decky-mobile-mic/security/policy).
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Include the plugin version or build, Decky Loader version, and SteamOS/Bazzite version. If relevant, include the phone OS and MicYou app or browser version.
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Connection mode
+      options:
+        - MicYou app / Wi-Fi
+        - Phone browser / Web
+        - Both
+        - Not applicable or unsure
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Steps, expected result, and actual result
+      description: List the steps to reproduce the problem. If relevant, say whether the server started, the client connected, and audio was audible, separately.
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Optional redacted diagnostics
+      description: Share only relevant excerpts or screenshots. Remove credentials, IP addresses, device names, URLs that expose network details, and QR codes. Do not attach audio recordings.

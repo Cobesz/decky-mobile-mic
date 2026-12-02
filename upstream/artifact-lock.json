@@ -1,0 +1,96 @@
+{
+  "schemaVersion": 1,
+  "upstream": {
+    "repository": "https://github.com/MicYou-Dev/MicYou",
+    "tag": "v2.2.3",
+    "commit": "4bd5d9f31baf4eba2c66fcfc8036304069dcf1de",
+    "releaseApi": "https://api.github.com/repos/MicYou-Dev/MicYou/releases/tags/v2.2.3"
+  },
+  "artifact": {
+    "url": "https://github.com/MicYou-Dev/MicYou/releases/download/v2.2.3/MicYou-Linux-2.2.3.deb",
+    "bytes": 51859952,
+    "sha256": "fc24a968261f4e5ee980830473b5b68db2782b8c80a146515145b7e3dfeefc6d",
+    "verification": "downloaded bytes matched release API digest; not an independent signature"
+  },
+  "appImageArtifact": {
+    "url": "https://github.com/MicYou-Dev/MicYou/releases/download/v2.2.3/MicYou-Linux-2.2.3.AppImage",
+    "bytes": 131820024,
+    "sha256": "1a692f88ae21bed01cf8ddb2ce482c81cff921c17c2ca6125323a762538cd3f9",
+    "verification": "downloaded AppImage matched GitHub release API digest; not an independent signature"
+  },
+  "appImageExtractedFiles": {
+    "usr/bin/micyou-cli": {
+      "bytes": 35904089,
+      "sha256": "09be9e54d6c0247e84df40c6a7ae98d4477f94349773881846b4204a156f6b3f"
+    },
+    "usr/lib/micyou/resources/LICENSE-PureVox.txt": {
+      "bytes": 1063,
+      "sha256": "06c669821b66a2d5cb87a0eb24794e21950534bc2b1fc87f0d4b81d72999a09d"
+    },
+    "usr/lib/micyou/resources/LICENSE-AEC7.txt": {
+      "bytes": 1063,
+      "sha256": "c41ed2d1fe4ff8660f2b7250343f078316aad743a4871ce205482236ca5f8df6"
+    },
+    "usr/lib/micyou/resources/LICENSE-SteamAudio.txt": {
+      "bytes": 1288,
+      "sha256": "f0365a07c561ad1ff5625d341cd62ff84c94b2ffe49861dfa568ff18f66ba37c"
+    },
+    "usr/lib/micyou/resources/alsa/micyou-pipewire.conf": {
+      "bytes": 215,
+      "sha256": "16708a72f14575689ec54bee1cc41c5111aaa12f342ac028eadf5eb06bdbf357"
+    }
+  },
+  "extractedFiles": {
+    "usr/bin/micyou-cli": {
+      "bytes": 35888328,
+      "sha256": "0bbf5215e2cab1bd9c52d2e94f570375e9ad3c292194efc36192219a210bcc82"
+    },
+    "usr/lib/micyou/resources/LICENSE-PureVox.txt": {
+      "bytes": 1063,
+      "sha256": "06c669821b66a2d5cb87a0eb24794e21950534bc2b1fc87f0d4b81d72999a09d"
+    },
+    "usr/lib/micyou/resources/LICENSE-AEC7.txt": {
+      "bytes": 1063,
+      "sha256": "c41ed2d1fe4ff8660f2b7250343f078316aad743a4871ce205482236ca5f8df6"
+    },
+    "usr/lib/micyou/resources/LICENSE-SteamAudio.txt": {
+      "bytes": 1288,
+      "sha256": "f0365a07c561ad1ff5625d341cd62ff84c94b2ffe49861dfa568ff18f66ba37c"
+    },
+    "usr/lib/micyou/resources/alsa/micyou-pipewire.conf": {
+      "bytes": 215,
+      "sha256": "16708a72f14575689ec54bee1cc41c5111aaa12f342ac028eadf5eb06bdbf357"
+    }
+  },
+  "licenseSources": [
+    "LICENSE",
+    "tauri-app/src-tauri/resources/LICENSE-PureVox.txt",
+    "tauri-app/src-tauri/resources/LICENSE-AEC7.txt",
+    "tauri-app/src-tauri/resources/LICENSE-SteamAudio.txt"
+  ],
+  "debCompatibility": {
+    "architecture": "x86_64-unknown-linux-gnu",
+    "observedRequiredGlibcVersion": "2.43",
+    "observedNeeded": [
+      "libasound.so.2",
+      "libgcc_s.so.1",
+      "libm.so.6",
+      "libc.so.6",
+      "ld-linux-x86-64.so.2"
+    ],
+    "status": "DEB extraction/runtime evidence only; target SteamOS/Bazzite not verified from this artifact"
+  },
+  "appImageCompatibility": {
+    "architecture": "x86_64-unknown-linux-gnu",
+    "highestObservedGlibcSymbol": "GLIBC_2.43",
+    "observedNeeded": [
+      "libasound.so.2",
+      "libgcc_s.so.1",
+      "libm.so.6",
+      "libc.so.6",
+      "ld-linux-x86-64.so.2"
+    ],
+    "runpath": "$ORIGIN/../lib",
+    "status": "Extracted CLI served HTTPS page in isolated Ubuntu 26.10/glibc 2.44 container; user reports official AppImage works on SteamOS, but Decky child not yet physically verified"
+  }
+}

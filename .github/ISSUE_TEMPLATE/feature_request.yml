@@ -1,0 +1,21 @@
+name: Feature request
+description: Suggest an improvement to Decky Mobile Mic.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Search existing issues first. This plugin controls the existing MicYou CLI; it is not a new audio engine, mobile app, or connection protocol.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Describe the problem or workflow and any workaround you use today.
+    validations:
+      required: true
+  - type: textarea
+    id: improvement
+    attributes:
+      label: What would improve it?
+      description: Describe the behavior you want and whether it applies to Wi-Fi, Web, or both.
+    validations:
+      required: true

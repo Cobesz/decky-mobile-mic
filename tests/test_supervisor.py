@@ -1,0 +1,343 @@
+import asyncio
+import json
+import os
+import tempfile
+import unittest
+from unittest.mock import patch
+from pathlib import Path
+
+from plugin.main import Plugin, ServerSupervisor, pipewire_child_environment
+
+
+class PipeWireEnvironmentTests(unittest.TestCase):
+    def test_preserves_valid_inherited_runtime(self):
+        with tempfile.TemporaryDirectory() as root:
+            runtime = Path(root) / "runtime"
+            runtime.mkdir(mode=0o700)
+            runtime.chmod(0o700)
+            env = pipewire_child_environment({"XDG_RUNTIME_DIR": str(runtime)}, os.getuid(), root)
+            self.assertEqual(env["XDG_RUNTIME_DIR"], str(runtime))
+
+    def test_rejects_relative_inherited_runtime(self):
+        with self.assertRaisesRegex(RuntimeError, "must be absolute"):
+            pipewire_child_environment({"XDG_RUNTIME_DIR": "relative/runtime"}, os.getuid())
+
+    def test_derives_runtime_and_rejects_invalid_candidates(self):
+        with tempfile.TemporaryDirectory() as root:
+            candidate = Path(root) / str(os.getuid())
+            candidate.mkdir(mode=0o700)
+            candidate.chmod(0o700)
+            self.assertEqual(pipewire_child_environment({}, os.getuid(), root)["XDG_RUNTIME_DIR"], str(candidate))
+            candidate.chmod(0o755)
+            with self.assertRaisesRegex(RuntimeError, "mode 0700"):
+                pipewire_child_environment({}, os.getuid(), root)
+        with tempfile.TemporaryDirectory() as root:
+            with self.assertRaisesRegex(RuntimeError, "unavailable"):
+                pipewire_child_environment({}, os.getuid(), root)
+        with tempfile.TemporaryDirectory() as root:
+            runtime = Path(root) / "runtime"
+            runtime.mkdir(mode=0o700)
+            runtime.chmod(0o700)
+            with self.assertRaisesRegex(RuntimeError, "owned by UID"):
+                pipewire_child_environment({"XDG_RUNTIME_DIR": str(runtime)}, os.getuid() + 1, root)
+
+    def test_helper_returns_exact_validated_environment(self):
+        with tempfile.TemporaryDirectory() as root:
+            runtime = Path(root) / "runtime"
+            runtime.mkdir(mode=0o700)
+            runtime.chmod(0o700)
+            inherited = {"XDG_RUNTIME_DIR": str(runtime), "KEEP": "yes"}
+            self.assertEqual(pipewire_child_environment(inherited, os.getuid()), inherited)
+
+
+class SupervisorTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        (self.root / "bin").mkdir()
+        (self.root / "lib/micyou/resources").mkdir(parents=True)
+        self.log = self.root / "argv.log"
+        script = self.root / "bin/micyou-cli"
+        script.write_text("#!/usr/bin/env python3\nimport signal,sys,time\nopen(sys.argv[-1] if False else %r,'a').write(' '.join(sys.argv[1:])+'\\n')\nsignal.signal(signal.SIGINT, lambda *_: sys.exit(0))\nwhile True: time.sleep(.1)\n" % str(self.log))
+        script.chmod(0o755)
+        self.s = ServerSupervisor(self.root)
+
+    async def asyncTearDown(self):
+        await self.s.stop_server()
+        self.tmp.cleanup()
+
+    async def _wait_for_argv(self, expected_count):
+        for _ in range(200):
+            if self.log.exists() and len(self.log.read_text().splitlines()) >= expected_count:
+                return self.log.read_text().splitlines()
+            await asyncio.sleep(0.025)
+        self.fail(f"fake CLI did not become ready within 5 seconds; log={self.log}")
+
+    def test_native_connection_labels_and_disconnect_clear_device(self):
+        for label, expected in (("MicYou Android", "MicYou Android"), ("MicYou iOS", "MicYou iOS"), ("MicYou Mobile", "MicYou Mobile")):
+            self.s._parse_connection_line(f"[mic] connected: {label} (192.0.2.15)")
+            self.assertEqual(self.s.connection_state, {"state": "connected", "client_type": "native", "label": expected, "ip": "192.0.2.15", "count": None})
+            self.s._parse_connection_line("[mic] disconnected")
+            self.assertEqual(self.s.connection_state["state"], "disconnected")
+            self.assertIsNone(self.s.connection_state["ip"])
+
+    def test_web_counts_generic_event_and_malformed_connection_events(self):
+        for count in (0, 1, 4):
+            self.s._parse_connection_line(f"[web] clients: {count}")
+            self.assertEqual(self.s.connection_state["count"], count)
+            self.assertEqual(self.s.connection_state["state"], "connected" if count else "disconnected")
+            self.assertEqual(self.s.connection_state["client_type"], "web")
+        self.s._parse_connection_line("[mic] connected: Web Browser (browser)")
+        self.assertEqual(self.s.connection_state["count"], 4)
+        self.s._parse_connection_line("[web] clients: 0")
+        self.s._parse_connection_line("[mic] disconnected")
+        self.assertEqual(self.s.connection_state, {"state": "disconnected", "client_type": "web", "label": None, "ip": None, "count": 0})
+        self.s._parse_connection_line("[mic] connected: broken")
+        self.assertEqual(self.s.connection_state["state"], "unknown")
+        self.assertIsNone(self.s.connection_state["count"])
+        self.s._parse_connection_line("[mic] connected malformed")
+        self.assertEqual(self.s.connection_state["state"], "unknown")
+        self.s._parse_connection_line("[mic] disconnected unexpectedly")
+        self.assertEqual(self.s.connection_state["state"], "unknown")
+        self.s._parse_connection_line("[web] clients: many")
+        self.assertEqual(self.s.connection_state["state"], "unknown")
+        self.s._parse_connection_line("routine log line")
+        self.assertEqual(self.s.connection_state["state"], "unknown")
+
+    async def test_stdout_is_drained_and_connection_resets_on_stop(self):
+        self.s.executable.write_text("#!/usr/bin/env python3\nimport signal,sys,time\nprint('[mic] connected: MicYou Android (192.0.2.9)', flush=True)\nfor _ in range(20000): print('noise'*20, flush=True)\nsignal.signal(signal.SIGINT, lambda *_: sys.exit(0))\nwhile True: time.sleep(.1)\n")
+        self.s.executable.chmod(0o755)
+        await self.s.start_server("wifi")
+        for _ in range(200):
+            if self.s.connection_state["state"] == "connected":
+                break
+            await asyncio.sleep(0.025)
+        self.assertEqual(self.s.connection_state["ip"], "192.0.2.9")
+        await asyncio.wait_for(self.s.stop_server(), timeout=5)
+        self.assertEqual(self.s.connection_state["state"], "waiting")
+
+    def test_client_history_persists_dedupes_aliases_and_clears(self):
+        settings = self.root / "durable-settings"
+        old = os.environ.get("DECKY_PLUGIN_SETTINGS_DIR")
+        os.environ["DECKY_PLUGIN_SETTINGS_DIR"] = str(settings)
+        try:
+            first = ServerSupervisor(self.root)
+            with patch("plugin.main.time.time", side_effect=[100, 100, 200, 200, 300, 300]):
+                first._parse_connection_line("[mic] connected: MicYou Android (192.0.2.3)")
+                first._parse_connection_line("[mic] connected: MicYou Android (192.0.2.3)")
+                first._parse_connection_line("[web] clients: 4")
+            self.assertEqual(len(first.get_client_history()), 2)
+            # Same IP with different platform labels is a separate best-effort identity.
+            with patch("plugin.main.time.time", return_value=400):
+                first._parse_connection_line("[mic] connected: MicYou iOS (192.0.2.3)")
+                first._parse_connection_line("[web] clients: 1")
+                first._parse_connection_line("[web] clients: 9")
+            rows = first.get_client_history()
+            self.assertEqual(len(rows), 3)
+            self.assertEqual(sum(row["client_type"] == "web" for row in rows), 1)
+            self.assertEqual({row["label"] for row in rows if row["client_type"] == "native"}, {"MicYou Android", "MicYou iOS"})
+            native = first.get_client_history()[0]
+            self.assertEqual(native["first_seen"], 100)
+            self.assertEqual(native["last_seen"], 200)
+            first.set_client_alias(native["key"], "Kitchen")
+            second = ServerSupervisor(self.root)
+            self.assertEqual(second.get_client_history()[0]["alias"], "Kitchen")
+            self.assertTrue(all(not row["online"] for row in second.get_client_history()))
+            second.clear_client_history()
+            self.assertEqual(ServerSupervisor(self.root).get_client_history(), [])
+        finally:
+            if old is None: os.environ.pop("DECKY_PLUGIN_SETTINGS_DIR", None)
+            else: os.environ["DECKY_PLUGIN_SETTINGS_DIR"] = old
+
+    def test_corrupt_or_unsupported_history_is_preserved_and_read_only(self):
+        valid = {
+            "key": "native:MicYou Android:192.0.2.3", "client_type": "native", "label": "MicYou Android",
+            "ip": "192.0.2.3", "first_seen": 100, "last_seen": 100, "alias": "",
+        }
+        cases = (
+            ("malformed", b"{", 0),
+            ("unsupported", json.dumps({"version": 2, "clients": [valid]}).encode(), 0),
+            ("partially-invalid", json.dumps({"version": 1, "clients": [valid, {"client_type": "native"}]}).encode(), 1),
+        )
+        old = os.environ.get("DECKY_PLUGIN_SETTINGS_DIR")
+        try:
+            for name, contents, expected_rows in cases:
+                settings = self.root / name
+                settings.mkdir()
+                history_path = settings / "micyou-client-history.json"
+                history_path.write_bytes(contents)
+                original = history_path.read_bytes()
+                os.environ["DECKY_PLUGIN_SETTINGS_DIR"] = str(settings)
+                supervisor = ServerSupervisor(self.root)
+                self.assertEqual(len(supervisor.get_client_history()), expected_rows)
+                self.assertFalse(supervisor.persistence_available)
+                self.assertTrue(supervisor.history_write_blocked)
+                with patch("plugin.main.time.time", return_value=200):
+                    supervisor._parse_connection_line("[mic] connected: MicYou Android (192.0.2.9)")
+                self.assertEqual(history_path.read_bytes(), original)
+                with self.assertRaisesRegex(RuntimeError, "refusing to overwrite"):
+                    supervisor.clear_client_history()
+                self.assertEqual(history_path.read_bytes(), original)
+        finally:
+            if old is None:
+                os.environ.pop("DECKY_PLUGIN_SETTINGS_DIR", None)
+            else:
+                os.environ["DECKY_PLUGIN_SETTINGS_DIR"] = old
+
+    async def test_modes_lifecycle_duplicate_and_exact_argv(self):
+        for index, mode in enumerate(("wifi", "web"), start=1):
+            result = await self.s.start_server(mode)
+            self.assertEqual(result["status"], "running")
+            with self.assertRaisesRegex(RuntimeError, "already running"):
+                await self.s.start_server(mode)
+            await self._wait_for_argv(index)
+            await self.s.stop_server()
+            self.assertEqual((await self.s.get_status())["status"], "stopped")
+        self.assertEqual(self.log.read_text().splitlines(), ["serve --mode wifi --quiet", "serve --mode web --quiet"])
+
+    async def test_invalid_mode_and_missing_package_are_errors(self):
+        with self.assertRaises(ValueError):
+            await self.s.start_server("other")
+        self.assertEqual((await self.s.get_status())["status"], "stopped")
+        self.s.executable.unlink()
+        with self.assertRaisesRegex(RuntimeError, "package bin/micyou-cli"):
+            await self.s.start_server("wifi")
+        self.assertEqual((await self.s.get_status())["status"], "error")
+
+    async def test_connection_details_use_getaddrinfo_and_configured_ports(self):
+        config_home = self.root / "config"
+        config_dir = config_home / "micyou"
+        config_dir.mkdir(parents=True)
+        (config_dir / "server.json").write_text(json.dumps({"port": 9561, "webPort": 9443}))
+        original = os.environ.get("XDG_CONFIG_HOME")
+        os.environ["XDG_CONFIG_HOME"] = str(config_home)
+        records = [
+            (2, 1, 6, "", ("127.0.0.1", 0)),
+            (2, 1, 6, "", ("192.0.2.25", 0)),
+        ]
+        try:
+            with patch("plugin.main.socket.getaddrinfo", return_value=records):
+                wifi = await self.s.get_connection_details("wifi")
+                web = await self.s.get_connection_details("web")
+            self.assertEqual(wifi, {"mode": "wifi", "host": "192.0.2.25", "port": 9561})
+            self.assertEqual(web, {"mode": "web", "host": "192.0.2.25", "port": 9443,
+                                   "url": "https://192.0.2.25:9443"})
+        finally:
+            if original is None:
+                os.environ.pop("XDG_CONFIG_HOME", None)
+            else:
+                os.environ["XDG_CONFIG_HOME"] = original
+
+    async def test_connection_details_default_ports_and_override_validation(self):
+        with patch("plugin.main.socket.getaddrinfo", return_value=[
+            (2, 1, 6, "", ("192.0.2.26", 0)),
+        ]):
+            self.assertEqual((await self.s.get_connection_details("wifi"))["port"], 8554)
+            self.assertEqual((await self.s.get_connection_details("web"))["port"], 8443)
+            with self.assertRaises(ValueError):
+                await self.s.get_connection_details("web", port=0)
+
+    async def test_package_root_finds_binary_and_resources(self):
+        original = os.environ.get("DECKY_PLUGIN_DIR")
+        os.environ["DECKY_PLUGIN_DIR"] = str(self.root)
+        try:
+            supervisor = ServerSupervisor()
+            self.assertEqual(supervisor.plugin_dir, self.root.resolve())
+            self.assertEqual(supervisor.executable, self.root.resolve() / "bin/micyou-cli")
+            supervisor._preflight()
+        finally:
+            if original is None:
+                os.environ.pop("DECKY_PLUGIN_DIR", None)
+            else:
+                os.environ["DECKY_PLUGIN_DIR"] = original
+
+    async def test_requested_sigint_exit_is_not_reported_as_crash(self):
+        script = chr(10).join([
+            "#!/usr/bin/env python3",
+            "print('[mic] connected: MicYou Android (192.0.2.32)', flush=True)",
+            "import time",
+            "time.sleep(10)",
+            "",
+        ])
+        self.s.executable.write_text(script)
+        self.s.executable.chmod(0o755)
+        await self.s.start_server("wifi")
+        for _ in range(200):
+            if self.s.connection_state["state"] == "connected":
+                break
+            await asyncio.sleep(0.025)
+        self.assertEqual(self.s.connection_state["ip"], "192.0.2.32")
+        status = await asyncio.wait_for(self.s.stop_server(), timeout=5)
+        self.assertEqual(status["status"], "stopped")
+        self.assertIsNone(status["error"])
+        self.assertEqual(status["connection"]["state"], "waiting")
+        self.assertIsNone(self.s._stdout_task)
+
+    async def test_unexpected_nonzero_exit_is_error(self):
+        self.s.executable.write_text("#!/usr/bin/env python3\nprint('[mic] connected: MicYou iOS (192.0.2.21)', flush=True)\nimport time\ntime.sleep(.4)\nraise SystemExit(7)\n")
+        self.s.executable.chmod(0o755)
+        await self.s.start_server("wifi")
+        await asyncio.sleep(.9)
+        await asyncio.wait_for(self.s.process.wait(), timeout=2)
+        status = await self.s.get_status()
+        self.assertEqual(status["status"], "error")
+        self.assertEqual(status["error"], "MicYou CLI exited unexpectedly (code 7)")
+        self.assertEqual(status["connection"]["state"], "waiting")
+        self.assertIsNone(status["connection"]["ip"])
+
+    async def test_stop_after_crashed_child_clears_connection_and_reader(self):
+        script = chr(10).join([
+            "#!/usr/bin/env python3",
+            "print('[mic] connected: MicYou Android (192.0.2.31)', flush=True)",
+            "import time",
+            "time.sleep(.5)",
+            "raise SystemExit(7)",
+            "",
+        ])
+        self.s.executable.write_text(script)
+        self.s.executable.chmod(0o755)
+        await self.s.start_server("wifi")
+        proc = self.s.process
+        for _ in range(200):
+            if self.s.connection_state["state"] == "connected":
+                break
+            await asyncio.sleep(0.025)
+        self.assertEqual(self.s.connection_state["ip"], "192.0.2.31")
+        await asyncio.wait_for(proc.wait(), timeout=2)
+        status = await self.s.stop_server()
+        self.assertEqual(status["status"], "error")
+        self.assertEqual(status["connection"]["state"], "waiting")
+        self.assertIsNone(status["connection"]["ip"])
+        self.assertIsNone(self.s._stdout_task)
+
+    async def test_unload_kills_and_reaps_sigint_ignoring_child(self):
+        self.s.executable.write_text("#!/usr/bin/env python3\nimport signal,time\nsignal.signal(signal.SIGINT, signal.SIG_IGN)\nopen(%r,'w').write('ready')\nwhile True: time.sleep(.1)\n" % str(self.root / "ignore.ready"))
+        self.s.executable.chmod(0o755)
+        plugin = Plugin()
+        plugin.supervisor = self.s
+        await plugin.start_server("wifi")
+        for _ in range(200):
+            if (self.root / "ignore.ready").exists():
+                break
+            await asyncio.sleep(0.025)
+        else:
+            self.fail("SIGINT-ignoring fake CLI did not become ready")
+        proc = self.s.process
+        await asyncio.wait_for(plugin._unload(), timeout=4)
+        self.assertIsNone(self.s.process)
+        self.assertIsNotNone(proc.returncode)
+        self.assertLessEqual(proc.returncode, -9)
+
+    async def test_unload_stops_owned_process(self):
+        plugin = Plugin()
+        plugin.supervisor = self.s
+        await plugin.start_server("wifi")
+        pid = self.s.process.pid
+        await plugin._unload()
+        self.assertIsNone(self.s.process)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

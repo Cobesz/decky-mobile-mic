@@ -1,0 +1,6 @@
+# Allows a generic request for a private channel when GitHub's report button is unavailable.
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/Cobesz/decky-mobile-mic/security/policy
+    about: Read the security policy before sharing any details. Do not file a public vulnerability report.

@@ -1,0 +1,6 @@
+# The kit records a public Decky source revision next to a source repository.
+# Keep that provenance while preventing a generic-key heuristic false positive.
+[allowlist]
+description = 'Public pinned third-party source revisions, not credentials.'
+regexTarget = 'match'
+regexes = ['''revision"\s*:\s*"[0-9a-f]{40}"''']

@@ -156,6 +156,28 @@ class DependencyLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.plugin.supervisor.process)
         child.wait.assert_awaited_once()
 
+    async def test_frozen_linux_child_uses_system_library_path_and_keeps_pipewire(self):
+        await self.ready()
+        for frozen, original, expected in ((True, None, None), (True, "/system/lib", "/system/lib"), (False, None, "/decky/_internal")):
+            with self.subTest(frozen=frozen, original=original):
+                child = SimpleNamespace(pid=1234, returncode=None, stdout=asyncio.StreamReader(), wait=AsyncMock(return_value=0))
+                self.spawn.return_value = child
+                self.stop.side_effect = lambda *_: setattr(child, "returncode", 0)
+                with patch.object(backend.sys, "platform", "linux"), patch.object(backend.sys, "frozen", frozen, create=True), patch.dict(os.environ):
+                    os.environ.update(LD_LIBRARY_PATH="/decky/_internal", PIPEWIRE_REMOTE="test-pipewire")
+                    os.environ.pop("LD_LIBRARY_PATH_ORIG", None)
+                    if original is not None:
+                        os.environ["LD_LIBRARY_PATH_ORIG"] = original
+                    try:
+                        await self.plugin.start_server("web")
+                        env = self.spawn.await_args.kwargs["env"]
+                        self.assertEqual(env.get("LD_LIBRARY_PATH"), expected)
+                        self.assertNotIn("LD_LIBRARY_PATH_ORIG", env)
+                        self.assertEqual(env["PIPEWIRE_REMOTE"], "test-pipewire")
+                        self.assertEqual(os.environ["LD_LIBRARY_PATH"], "/decky/_internal")
+                    finally:
+                        await self.plugin.stop_server()
+
     async def test_unload_during_start_verification_prevents_launch(self):
         await self.ready()
         verifying = threading.Event()

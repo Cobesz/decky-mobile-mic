@@ -374,6 +374,12 @@ class ServerSupervisor:
                 env = os.environ.copy()
                 env.setdefault("HOME", str(Path.home()))
                 if sys.platform.startswith("linux"):
+                    if getattr(sys, "frozen", False):
+                        original = env.pop("LD_LIBRARY_PATH_ORIG", None)
+                        if original is None:
+                            env.pop("LD_LIBRARY_PATH", None)
+                        else:
+                            env["LD_LIBRARY_PATH"] = original
                     env = pipewire_child_environment(env, os.getuid())
                 self.process = await asyncio.create_subprocess_exec(
                     str(executable), "serve", "--mode", mode, "--quiet",

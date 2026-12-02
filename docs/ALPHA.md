@@ -4,6 +4,8 @@
 
 ## Install and start
 
+Already installed? Follow the [upgrade and rollback instructions](../USER-GUIDE.md#troubleshooting-and-rollback) before installing another ZIP. Do not overlay a local ZIP on an existing install.
+
 1. Get the approved alpha ZIP and check it against the separately published SHA-256. Do not select GitHub's generated source ZIP.
 2. With Decky Loader installed, enable Developer Mode and select **Decky → Settings → Developer → Install Plugin from ZIP File**. Choose the alpha ZIP without extracting it.
 3. Open **Decky Mobile Mic** while online. The plugin obtains the pinned official MicYou Linux AppImage `v2.2.3` directly from upstream, verifies it against the lock and prepares the dependency in its Decky runtime directory. When ready, choose a connection mode and start the server only when needed. Stop it when finished. No terminal, manual assembly or separate MicYou download is needed.

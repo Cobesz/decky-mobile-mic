@@ -49,7 +49,7 @@ To install the alpha:
 2. With Decky Loader installed, enable Developer Mode and choose **Install Plugin from ZIP File**. Select the alpha ZIP as downloaded.
 3. Open **Decky Mobile Mic** while online. Once MicYou is ready, select **MicYou app / Wi-Fi** or **Phone browser / Web** and start the server only when needed; stop it when finished.
 
-The ZIP root and Decky settings directory intentionally remain `micyou-decky` to preserve existing client history. Do not rename or delete that settings directory during a manual upgrade. The [user guide](USER-GUIDE.md) covers setup, troubleshooting and rollback.
+The ZIP root and Decky settings directory intentionally remain `micyou-decky`. For a local ZIP upgrade, back up those settings privately and uninstall the current plugin in Decky before installing the replacement. See the [user guide](USER-GUIDE.md#troubleshooting-and-rollback).
 
 ## Privacy and network safety
 

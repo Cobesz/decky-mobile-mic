@@ -5,12 +5,12 @@ import json
 import logging
 import os
 import re
+import secrets
 import shutil
 import socket
 import stat
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 from pathlib import Path
@@ -253,6 +253,14 @@ class ServerSupervisor:
     MODES = {"wifi", "web"}
     START_TIMEOUT = 3
     STOP_TIMEOUT = 4  # Guardian's SIGINT grace is three seconds.
+    HISTORY_MAX_BYTES = 512 * 1024
+    HISTORY_MAX_RECORDS = 128
+    HISTORY_MAX_LABEL = 96
+    HISTORY_MAX_IP = 96
+    HISTORY_MAX_ALIAS = 80
+    HISTORY_MAX_KEY = len("native::") + HISTORY_MAX_LABEL + HISTORY_MAX_IP
+    HISTORY_MAX_TIMESTAMP = 8_640_000_000_000  # JavaScript Date, in seconds.
+
 
     def __init__(self, plugin_dir=None, *, dependency=None):
         package_root = os.environ.get("DECKY_PLUGIN_DIR") or Path(__file__).resolve().parent.parent
@@ -262,6 +270,7 @@ class ServerSupervisor:
         self.persistence_available = self.history_path is not None
         self.history_write_blocked = False
         self.history_warning = None
+        self._history_identity = None
         self.client_history = self._load_history()
         self.process = None
         self._stop_requested = False
@@ -281,52 +290,142 @@ class ServerSupervisor:
         self.persistence_available = False
         self.history_warning = warning
 
+    def _open_history_dir(self):
+        return os.open(self.history_path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+
+    def _history_file_info(self, directory):
+        try:
+            info = os.stat(self.history_path.name, dir_fd=directory, follow_symlinks=False)
+        except FileNotFoundError:
+            return None
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise OSError("Expected a regular, non-linked client history file")
+        return info
+
+    @staticmethod
+    def _file_identity(info):
+        if info is not None:
+            return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns, info.st_nlink)
+        return None
+
+    @staticmethod
+    def _history_text(value, limit):
+        return (isinstance(value, str) and len(value) <= limit
+                and not any("\ud800" <= char <= "\udfff" for char in value))
+
+    @staticmethod
+    def _parse_history_int(value):
+        if len(value) > 14:
+            raise ValueError("History integer exceeds the supported range")
+        return int(value)
+
+    @classmethod
+    def _validated_history_row(cls, row):
+        if not isinstance(row, dict):
+            return None
+        key, kind = row.get("key"), row.get("client_type")
+        label, ip, alias = row.get("label", ""), row.get("ip", ""), row.get("alias", "")
+        first, last = row.get("first_seen"), row.get("last_seen")
+        if not (cls._history_text(key, cls.HISTORY_MAX_KEY)
+                and cls._history_text(label, cls.HISTORY_MAX_LABEL)
+                and cls._history_text(ip, cls.HISTORY_MAX_IP)
+                and cls._history_text(alias, cls.HISTORY_MAX_ALIAS)
+                and all(type(value) is int and 0 <= value <= cls.HISTORY_MAX_TIMESTAMP for value in (first, last))):
+            return None
+        if kind == "native" and key == "native:" + label + ":" + ip and label:
+            return dict(key=key, client_type=kind, label=label, ip=ip, first_seen=first, last_seen=last, alias=alias)
+        if kind == "web" and key == "web" and not ip:
+            return dict(key=key, client_type=kind, label="Browser clients", first_seen=first, last_seen=last, alias=alias)
+        return None
+
+    def _trim_history(self, rows):
+        # Preserve display order and use later file/insertion order to break ties.
+        if len(rows) <= self.HISTORY_MAX_RECORDS:
+            return rows
+        oldest = sorted(range(len(rows)), key=lambda index: (rows[index]["last_seen"], index))
+        remove = set(oldest[:len(rows) - self.HISTORY_MAX_RECORDS])
+        return [row for index, row in enumerate(rows) if index not in remove]
+
     def _load_history(self):
         if not self.history_path:
             return []
         try:
-            raw = self.history_path.read_text(encoding="utf-8")
-        except FileNotFoundError:
-            return []
-        except (OSError, UnicodeError) as exc:
-            self._block_history_writes(
-                f"Saved client history could not be read; refusing to overwrite it ({type(exc).__name__})."
-            )
+            try:
+                directory = self._open_history_dir()
+            except FileNotFoundError:
+                return []
+            try:
+                info = self._history_file_info(directory)
+                if info is None:
+                    return []
+                self._history_identity = self._file_identity(info)
+                if info.st_size > self.HISTORY_MAX_BYTES:
+                    self._block_history_writes("Saved client history exceeds the size limit; refusing to overwrite it.")
+                    return []
+                fd = os.open(self.history_path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+                with os.fdopen(fd, "rb") as handle:
+                    opened = os.fstat(fd)
+                    if not stat.S_ISREG(opened.st_mode) or self._file_identity(opened) != self._history_identity:
+                        raise OSError("History changed during open")
+                    raw = handle.read(self.HISTORY_MAX_BYTES + 1)
+                    if len(raw) > self.HISTORY_MAX_BYTES:
+                        self._block_history_writes("Saved client history exceeds the size limit; refusing to overwrite it.")
+                        return []
+                    if self._file_identity(os.fstat(fd)) != self._history_identity:
+                        raise OSError("History changed during read")
+            finally:
+                os.close(directory)
+        except OSError:
+            self._block_history_writes("Saved client history is unsafe or could not be read; refusing to overwrite it.")
             return []
         try:
-            data = json.loads(raw)
-        except (ValueError, TypeError):
+            data = json.loads(raw.decode("utf-8"), parse_int=self._parse_history_int)
+        except (ValueError, RecursionError):
             self._block_history_writes("Saved client history is malformed; refusing to overwrite the file.")
             return []
-        if not isinstance(data, dict) or data.get("version") != 1 or not isinstance(data.get("clients"), list):
+        if (not isinstance(data, dict) or type(data.get("version")) is not int
+                or data["version"] != 1 or not isinstance(data.get("clients"), list)):
             self._block_history_writes("Saved client history has an unsupported format; refusing to overwrite the file.")
             return []
         rows = []
+        keys = set()
         invalid_row = False
         for row in data["clients"]:
-            if (isinstance(row, dict) and row.get("client_type") in ("native", "web")
-                    and isinstance(row.get("key"), str) and isinstance(row.get("first_seen"), int)
-                    and isinstance(row.get("last_seen"), int) and isinstance(row.get("alias", ""), str)):
-                rows.append({k: row[k] for k in ("key", "client_type", "label", "ip", "first_seen", "last_seen", "alias") if k in row})
+            row = self._validated_history_row(row)
+            if row is not None and row["key"] not in keys:
+                rows.append(row)
+                keys.add(row["key"])
             else:
                 invalid_row = True
         if invalid_row:
             self._block_history_writes("Saved client history contains invalid entries; refusing to overwrite the file.")
-        return rows
+        return self._trim_history(rows)
 
-    def _save_history(self):
+    def _save_history(self, rows):
         if not self.history_path or self.history_write_blocked:
             return False
-        tmp = None
+        payload = json.dumps({"version": 1, "clients": rows}, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        if len(rows) > self.HISTORY_MAX_RECORDS or len(payload) > self.HISTORY_MAX_BYTES:
+            self.history_warning = "Client history exceeded the storage limit; existing data was not replaced."
+            return False
+        directory = tmp = None
         try:
             self.history_path.parent.mkdir(parents=True, exist_ok=True)
-            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", delete=False,
-                                             dir=self.history_path.parent, prefix=".mic-history-") as handle:
-                tmp = Path(handle.name)
+            directory = self._open_history_dir()
+            if self._file_identity(self._history_file_info(directory)) != self._history_identity:
+                raise OSError("Client history changed since it was loaded")
+            name = ".mic-history-" + secrets.token_hex(16)
+            fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=directory)
+            tmp = name
+            with os.fdopen(fd, "wb") as handle:
                 os.fchmod(handle.fileno(), 0o600)
-                json.dump({"version": 1, "clients": self.client_history}, handle)
-            os.replace(tmp, self.history_path)
-            tmp = None
+                handle.write(payload)
+                handle.flush()
+                if self._file_identity(self._history_file_info(directory)) != self._history_identity:
+                    raise OSError("Client history changed before replacement")
+                os.replace(tmp, self.history_path.name, src_dir_fd=directory, dst_dir_fd=directory)
+                tmp = None
+                self._history_identity = self._file_identity(os.fstat(fd))
             self.persistence_available = True
             self.history_warning = None
             return True
@@ -337,9 +436,11 @@ class ServerSupervisor:
         finally:
             if tmp is not None:
                 try:
-                    tmp.unlink(missing_ok=True)
+                    os.unlink(tmp, dir_fd=directory)
                 except OSError:
                     pass
+            if directory is not None:
+                os.close(directory)
 
     def get_client_history(self):
         rows = []
@@ -358,49 +459,68 @@ class ServerSupervisor:
     def set_client_alias(self, key, alias):
         if self.history_write_blocked:
             raise RuntimeError(self.history_warning or "Saved client history is invalid; refusing to overwrite it.")
-        if not isinstance(alias, str) or len(alias) > 80:
+        if not self._history_text(alias, self.HISTORY_MAX_ALIAS):
             raise ValueError("alias must be a string of at most 80 characters")
-        for row in self.client_history:
+        for index, row in enumerate(self.client_history):
             if row["key"] == key:
-                previous_alias = row["alias"]
-                row["alias"] = alias.strip()
-                if self.history_path and not self._save_history():
-                    row["alias"] = previous_alias
+                rows = self.client_history.copy()
+                rows[index] = dict(row, alias=alias.strip())
+                if not self._save_history(rows):
                     raise RuntimeError(self.history_warning or "Client history could not be saved.")
+                self.client_history = rows
                 return self.get_client_history()
         raise ValueError("unknown client history key")
 
     def clear_client_history(self):
-        if self.history_write_blocked:
-            raise RuntimeError(self.history_warning or "Saved client history is invalid; refusing to overwrite it.")
-        previous_history = self.client_history
+        if self.history_path:
+            try:
+                try:
+                    directory = self._open_history_dir()
+                except FileNotFoundError:
+                    directory = None
+                if directory is not None:
+                    try:
+                        info = self._history_file_info(directory)
+                        if info is not None:
+                            if self._file_identity(info) != self._history_identity:
+                                raise OSError("Client history changed since it was loaded")
+                            os.unlink(self.history_path.name, dir_fd=directory)
+                    finally:
+                        os.close(directory)
+            except OSError:
+                raise RuntimeError("Could not clear client history: the file is unsafe, changed, or inaccessible. Check Decky settings and reload the plugin.") from None
         self.client_history = []
-        if self.history_path and not self._save_history():
-            self.client_history = previous_history
-            raise RuntimeError(self.history_warning or "Client history could not be saved.")
+        self._history_identity = None
+        self.history_write_blocked = False
+        self.persistence_available = self.history_path is not None
+        self.history_warning = None
         return []
 
     def _remember_client(self, state):
-        if self.history_write_blocked:
+        if not self.history_path or self.history_write_blocked:
             return
+        now = int(time.time())
         if state.get("client_type") == "native":
             ip = state.get("ip") or ""
             label = state.get("label") or "MicYou Mobile"
             key = "native:" + label + ":" + ip
-            row = next((r for r in self.client_history if r["key"] == key), None)
-            if row is None:
-                row = {"key": key, "client_type": "native", "label": label, "ip": ip, "first_seen": int(time.time()), "last_seen": int(time.time()), "alias": ""}
-                self.client_history.append(row)
-            else:
-                row.update(label=state.get("label"), ip=ip, last_seen=int(time.time()))
+            row = dict(key=key, client_type="native", label=label, ip=ip, first_seen=now, last_seen=now)
         elif state.get("client_type") == "web" and state.get("count", 0) > 0:
-            row = next((r for r in self.client_history if r["key"] == "web"), None)
-            now = int(time.time())
-            if row is None:
-                self.client_history.append({"key": "web", "client_type": "web", "label": "Browser clients", "first_seen": now, "last_seen": now, "alias": ""})
-            else:
-                row["last_seen"] = now
-        self._save_history()
+            row = dict(key="web", client_type="web", first_seen=now, last_seen=now)
+        else:
+            return
+        row = self._validated_history_row(row)
+        if row is None:
+            return
+        rows = self.client_history.copy()
+        for index, previous in enumerate(rows):
+            if row["key"] == previous["key"]:
+                rows[index] = dict(row, first_seen=previous["first_seen"], alias=previous["alias"])
+                break
+        else:
+            rows = self._trim_history([*rows, row])
+        if self._save_history(rows):
+            self.client_history = rows
 
     @property
     def executable(self):
@@ -546,7 +666,7 @@ class ServerSupervisor:
     def _clear_connection_state(self, state="waiting"):
         self.connection_state = {"state": state, "client_type": None, "label": None, "ip": None, "count": None}
 
-    def _parse_connection_line(self, line, *, remember_clients=True):
+    def _parse_connection_line(self, line, *, remember_clients=False):
         if line == "[mic] disconnected":
             if self.connection_state["client_type"] == "web" and self.connection_state["count"] == 0:
                 self._clear_connection_state("disconnected")

@@ -94,7 +94,24 @@ class SessionPrivacyTests(unittest.IsolatedAsyncioTestCase):
         await self.report("[web] clients: 3")
         self.assertEqual(self.history_path.read_bytes(), opted_in)
         self.assertEqual(await self.plugin.clear_client_history(), [])
-        self.assertEqual(json.loads(self.history_path.read_bytes())["clients"], [])
+        self.assertFalse(self.history_path.exists())
+
+    async def test_clear_does_not_change_live_status_or_this_launchs_opt_in(self):
+        await self.plugin.start_server("web", True)
+        proc = self.supervisor.process
+        proc.stdout.feed_data(b"[web] clients: 1\n")
+        for _ in range(100):
+            if self.history_path.exists():
+                break
+            await asyncio.sleep(0.001)
+        self.assertTrue(self.history_path.exists())
+        self.assertEqual(await self.plugin.clear_client_history(), [])
+        self.assertFalse(self.history_path.exists())
+        self.assertEqual((await self.plugin.get_status())["connection"]["count"], 1)
+        self.assertEqual((await self.report("[web] clients: 2"))["count"], 2)
+        rows = json.loads(self.history_path.read_bytes())["clients"]
+        self.assertEqual([row["key"] for row in rows], ["web"])
+        self.assertFalse({"ip", "count"} & rows[0].keys())
 
     async def test_restart_retires_reader_of_exited_opted_in_child(self):
         await self.plugin.start_server("wifi", True)

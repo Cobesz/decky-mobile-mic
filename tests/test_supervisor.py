@@ -124,16 +124,16 @@ class SupervisorTests(unittest.IsolatedAsyncioTestCase):
         os.environ["DECKY_PLUGIN_SETTINGS_DIR"] = str(settings)
         try:
             first = ServerSupervisor(self.root)
-            with patch("plugin.main.time.time", side_effect=[100, 100, 200, 200, 300, 300]):
-                first._parse_connection_line("[mic] connected: MicYou Android (192.0.2.3)")
-                first._parse_connection_line("[mic] connected: MicYou Android (192.0.2.3)")
-                first._parse_connection_line("[web] clients: 4")
+            with patch("plugin.main.time.time", side_effect=[100, 200, 300]):
+                first._parse_connection_line("[mic] connected: MicYou Android (192.0.2.3)", remember_clients=True)
+                first._parse_connection_line("[mic] connected: MicYou Android (192.0.2.3)", remember_clients=True)
+                first._parse_connection_line("[web] clients: 4", remember_clients=True)
             self.assertEqual(len(first.get_client_history()), 2)
             # Same IP with different platform labels is a separate best-effort identity.
             with patch("plugin.main.time.time", return_value=400):
-                first._parse_connection_line("[mic] connected: MicYou iOS (192.0.2.3)")
-                first._parse_connection_line("[web] clients: 1")
-                first._parse_connection_line("[web] clients: 9")
+                first._parse_connection_line("[mic] connected: MicYou iOS (192.0.2.3)", remember_clients=True)
+                first._parse_connection_line("[web] clients: 1", remember_clients=True)
+                first._parse_connection_line("[web] clients: 9", remember_clients=True)
             rows = first.get_client_history()
             self.assertEqual(len(rows), 3)
             self.assertEqual(sum(row["client_type"] == "web" for row in rows), 1)
@@ -175,11 +175,14 @@ class SupervisorTests(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(supervisor.persistence_available)
                 self.assertTrue(supervisor.history_write_blocked)
                 with patch("plugin.main.time.time", return_value=200):
-                    supervisor._parse_connection_line("[mic] connected: MicYou Android (192.0.2.9)")
+                    supervisor._parse_connection_line("[mic] connected: MicYou Android (192.0.2.9)", remember_clients=True)
                 self.assertEqual(history_path.read_bytes(), original)
                 with self.assertRaisesRegex(RuntimeError, "refusing to overwrite"):
-                    supervisor.clear_client_history()
+                    supervisor.set_client_alias(valid["key"], "Kitchen")
                 self.assertEqual(history_path.read_bytes(), original)
+                self.assertEqual(supervisor.clear_client_history(), [])
+                self.assertFalse(history_path.exists())
+                self.assertTrue(supervisor.persistence_available)
         finally:
             if old is None:
                 os.environ.pop("DECKY_PLUGIN_SETTINGS_DIR", None)

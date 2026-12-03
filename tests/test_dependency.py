@@ -80,6 +80,7 @@ class DependencyTests(unittest.TestCase):
         self.cancelled = threading.Event()
         self.phases = []
         self.enterContext(mock.patch.object(dep, "_check_host"))
+        self.native = self.enterContext(mock.patch.object(dep, "_check_native_runtime"))
         self.manager = self.make_manager("2.2.3")
 
     def make_manager(self, version, image=None):
@@ -98,6 +99,23 @@ class DependencyTests(unittest.TestCase):
 
     def assert_no_stage(self):
         self.assertEqual(list(self.cache.glob(".stage-*")), [])
+
+    def test_native_failure_blocks_ready_and_start_without_replacing_verified_cache(self):
+        self.native.side_effect = dep.DependencyError("PipeWire session unavailable")
+        for check in (self.ensure, self.ensure, self.manager.verified_root):
+            with self.assertRaisesRegex(dep.DependencyError, "PipeWire session unavailable"):
+                check()
+        self.assertEqual(self.manager.download_count, 1)
+        self.assertEqual(self.manager.extract_count, 1)
+        self.assertEqual(self.native.call_count, 3)
+        self.native.side_effect = None
+        root = self.ensure()
+        self.assertEqual(self.manager.verified_root(), root)
+        self.native.reset_mock()
+        (root / "bin/micyou-cli").write_bytes(b"corrupt")
+        with self.assertRaises(dep.DependencyError):
+            self.manager.verified_root()
+        self.native.assert_not_called()
 
     def test_exact_install_and_read_only_cache_hit(self):
         with self.assertRaises(dep.DependencyError):
@@ -345,6 +363,107 @@ class CompatibilityTests(unittest.TestCase):
                 dep._check_host()
 
 
+class NativePreflightTests(unittest.TestCase):
+    LIBRARIES = b"".join(soname + b" => /system/lib/" + soname + b"\n" for soname in dep._NEEDED_LIBRARIES)
+
+    def setUp(self):
+        self.base = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.root = self.base / "verified"
+        self.env = {"PATH": "/usr/bin", "XDG_RUNTIME_DIR": str(self.base), "PIPEWIRE_REMOTE": "deck-session"}
+        self.enterContext(mock.patch.dict(dep.os.environ, self.env, clear=True))
+        self.access = self.enterContext(mock.patch.object(dep.os, "access", return_value=True))
+        self.which = self.enterContext(mock.patch.object(dep.shutil, "which", side_effect=lambda name, **_: f"/usr/bin/{name}"))
+        self.run = self.enterContext(mock.patch.object(dep.subprocess, "run"))
+
+    def result(self, code=0, stdout=b"", stderr=b""):
+        return subprocess.CompletedProcess([], code, stdout, stderr)
+
+    def test_success_only_uses_non_mutating_commands(self):
+        self.run.side_effect = [self.result(stdout=self.LIBRARIES), *[self.result()] * 3,
+                                self.result(stdout=b"\ttype: PipeWire:Interface:Core/4\n")]
+        dep._check_native_runtime(self.root)
+        calls = self.run.call_args_list
+        self.assertEqual([call.args[0] for call in calls], [
+            [dep._ELF_LOADER, "--list", str(self.root / "bin/micyou-cli")],
+            [dep._SYSTEM_PYTHON, "-I", "-S", "-B", str(Path(dep.__file__).resolve()), "probe-alsa"],
+            ["/usr/bin/pw-cli", "--version"], ["/usr/bin/pw-loopback", "--version"], ["/usr/bin/pw-cli", "info", "0"],
+        ])
+        for call in calls:
+            self.assertEqual(call.kwargs["timeout"], dep._PROBE_TIMEOUT)
+            self.assertEqual(call.kwargs["stdin"], subprocess.DEVNULL)
+        self.assertEqual(calls[-1].kwargs["env"]["PIPEWIRE_REMOTE"], "deck-session")
+
+    def test_loader_failures_have_distinct_classes_and_do_not_reach_audio_checks(self):
+        for code, stdout, stderr, message, retryable in (
+            (0, self.LIBRARIES, b"libm.so.6: version `GLIBC_2.43' not found", "GLIBC symbol", False),
+            (127, b"", b"error while loading shared libraries: libasound.so.2: cannot open shared object file", "runtime library.*libasound", True),
+            (0, self.LIBRARIES + b"libgcc_s.so.1 => not found\n", b"", "runtime library.*libgcc", True),
+            (0, self.LIBRARIES, b"libasound.so.2: version `ALSA_1.2' not found", "incompatible ABI", True),
+            (0, b"not a loader listing", b"", "verified installation", True),
+            (1, b"", b"invalid ELF header", "verified installation", True),
+        ):
+            with self.subTest(message=message):
+                self.run.reset_mock()
+                self.run.return_value = self.result(code, stdout, stderr)
+                with self.assertRaisesRegex(dep.DependencyError, message) as caught:
+                    dep._check_native_runtime(self.root)
+                self.assertEqual(caught.exception.retryable, retryable)
+                self.run.assert_called_once()
+        self.run.reset_mock()
+        self.access.return_value = False
+        with self.assertRaisesRegex(dep.DependencyError, "glibc loader") as caught:
+            dep._check_native_runtime(self.root)
+        self.assertFalse(caught.exception.retryable)
+        self.run.assert_not_called()
+
+    def test_missing_alsa_modules_and_pipewire_tools_stop_before_session(self):
+        loader = self.result(stdout=self.LIBRARIES)
+        self.run.side_effect = [loader, self.result(code=1)]
+        with self.assertRaisesRegex(dep.DependencyError, "ALSA PipeWire runtime modules"):
+            dep._check_native_runtime(self.root)
+        self.which.assert_not_called()
+        self.run.reset_mock()
+        self.run.side_effect = [loader, self.result(), self.result()]
+        self.which.side_effect = lambda name, **_: "/usr/bin/pw-cli" if name == "pw-cli" else None
+        with self.assertRaisesRegex(dep.DependencyError, "runtime tool.*pw-loopback"):
+            dep._check_native_runtime(self.root)
+        self.assertEqual(self.run.call_count, 3)
+
+    def test_pipewire_requires_remote_core_even_if_command_exits_zero(self):
+        prefix = [self.result(stdout=self.LIBRARIES), *[self.result()] * 3]
+        for result in (self.result(code=255), self.result(), subprocess.TimeoutExpired("pw-cli", 2)):
+            with self.subTest(result=result):
+                self.run.side_effect = [*prefix, result]
+                with self.assertRaisesRegex(dep.DependencyError, "cannot reach its PipeWire session"):
+                    dep._check_native_runtime(self.root)
+        for override in ({"XDG_RUNTIME_DIR": "relative"}, {"PIPEWIRE_REMOTE": "internal"}):
+            with self.subTest(override=override), mock.patch.dict(dep.os.environ, override):
+                self.run.reset_mock()
+                self.run.side_effect = prefix
+                with self.assertRaisesRegex(dep.DependencyError, "cannot reach its PipeWire session"):
+                    dep._check_native_runtime(self.root)
+                self.assertEqual(self.run.call_count, 4)
+
+    def test_cancellation_between_probes_and_loader_environment_sanitized(self):
+        cancelled = threading.Event()
+
+        def finish(*args, **kwargs):
+            cancelled.set()
+            return self.result(stdout=self.LIBRARIES)
+
+        self.run.side_effect = finish
+        with mock.patch.object(dep.sys, "frozen", True, create=True), mock.patch.dict(dep.os.environ, {
+            "LD_LIBRARY_PATH": "/decky", "LD_LIBRARY_PATH_ORIG": "/system", "LD_AUDIT": "x", "LD_PRELOAD": "x",
+            "LD_TRACE_LOADED_OBJECTS": "1", "GLIBC_TUNABLES": "x",
+        }):
+            with self.assertRaisesRegex(dep.DependencyError, "cancelled"):
+                dep._check_native_runtime(self.root, cancelled)
+        self.run.assert_called_once()
+        env = self.run.call_args.kwargs["env"]
+        self.assertEqual({key: value for key, value in env.items() if key.startswith("LD_")}, {"LD_LIBRARY_PATH": "/system"})
+        self.assertNotIn("GLIBC_TUNABLES", env)
+
+
 class Response(io.BytesIO):
     def __init__(self, body=b"", status=200, headers=()):
         super().__init__(body)
@@ -451,16 +570,22 @@ class RealAppImageTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             manager = OfflineManager(Path(tmp).resolve() / "cache", REPO / "upstream/artifact-lock.json")
-            with mock.patch.object(dep, "_run_worker", wraps=dep._run_worker) as worker:
+            with (mock.patch.object(dep, "_run_worker", wraps=dep._run_worker) as worker,
+                  mock.patch.object(dep, "_check_native_runtime")):
                 root = manager.ensure(lambda phase: None, threading.Event())
+                self.assertEqual(manager.verified_root(), root)
             self.assertEqual([(call.args[0][0], call.args[0][-1]) for call in worker.call_args_list],
                              [("extract", pattern) for pattern in dep._PATTERNS])
-            self.assertEqual(manager.verified_root(), root)
             self.assertEqual({str(path.relative_to(root)) for path in root.rglob("*") if path.is_file()},
                              set(manager.files))
             for name, (size, digest) in manager.files.items():
                 data = (root / name).read_bytes()
                 self.assertEqual((len(data), hashlib.sha256(data).hexdigest()), (size, digest))
+            # Keep the loader and ALSA probes real while making the missing
+            # module case independent of what the test container has installed.
+            with mock.patch.dict(os.environ, {"ALSA_PLUGIN_DIR": tmp}):
+                with self.assertRaisesRegex(dep.DependencyError, "ALSA PipeWire runtime modules"):
+                    manager.verified_root()
 
 
 if __name__ == "__main__":

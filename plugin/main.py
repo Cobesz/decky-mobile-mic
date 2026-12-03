@@ -15,9 +15,9 @@ import time
 from pathlib import Path
 
 if __package__:
-    from .dependency import DependencyError, DependencyManager
+    from .dependency import DependencyError, DependencyManager, native_loader_environment, pipewire_child_environment
 else:
-    from _micyou_decky_dependency import DependencyError, DependencyManager
+    from _micyou_decky_dependency import DependencyError, DependencyManager, native_loader_environment, pipewire_child_environment
 
 
 _LOG = logging.getLogger(__name__)
@@ -158,32 +158,6 @@ class DependencyLifecycle:
             pass
         except OSError:
             _LOG.warning("Could not remove the MicYou dependency directory", exc_info=True)
-
-
-def pipewire_child_environment(inherited, uid, runtime_root="/run/user"):
-    """Return an environment with a validated per-user PipeWire runtime dir."""
-    env = dict(inherited)
-    runtime = env.get("XDG_RUNTIME_DIR")
-    if runtime:
-        path = Path(runtime)
-        if not path.is_absolute():
-            raise RuntimeError(f"Invalid XDG_RUNTIME_DIR {path}: path must be absolute")
-        try:
-            info = path.stat()
-        except OSError as exc:
-            raise RuntimeError(f"Invalid XDG_RUNTIME_DIR {path}: {exc}") from exc
-        if not stat.S_ISDIR(info.st_mode) or info.st_uid != uid or stat.S_IMODE(info.st_mode) != 0o700:
-            raise RuntimeError(f"Invalid XDG_RUNTIME_DIR {path}: expected directory owned by UID {uid} with mode 0700")
-    else:
-        path = Path(runtime_root) / str(uid)
-        try:
-            info = path.stat()
-        except OSError as exc:
-            raise RuntimeError(f"PipeWire runtime directory unavailable at {path}: {exc}") from exc
-        if not stat.S_ISDIR(info.st_mode) or info.st_uid != uid or stat.S_IMODE(info.st_mode) != 0o700:
-            raise RuntimeError(f"Invalid PipeWire runtime directory {path}: expected directory owned by UID {uid} with mode 0700")
-        env["XDG_RUNTIME_DIR"] = str(path)
-    return env
 
 
 class ServerSupervisor:
@@ -374,12 +348,7 @@ class ServerSupervisor:
                 env = os.environ.copy()
                 env.setdefault("HOME", str(Path.home()))
                 if sys.platform.startswith("linux"):
-                    if getattr(sys, "frozen", False):
-                        original = env.pop("LD_LIBRARY_PATH_ORIG", None)
-                        if original is None:
-                            env.pop("LD_LIBRARY_PATH", None)
-                        else:
-                            env["LD_LIBRARY_PATH"] = original
+                    env = native_loader_environment(env)
                     env = pipewire_child_environment(env, os.getuid())
                 self.process = await asyncio.create_subprocess_exec(
                     str(executable), "serve", "--mode", mode, "--quiet",

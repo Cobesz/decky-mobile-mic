@@ -52,6 +52,9 @@ _EXTRACT_TIMEOUT = 60
 _LOCK_TIMEOUT = _DOWNLOAD_TIMEOUT + 2 * _EXTRACT_TIMEOUT + 30
 _ENV = {"LANG": "C", "LC_ALL": "C", "HOME": ".", "TMPDIR": "."}
 _SYSTEM_PYTHON = "/usr/bin/python3"
+_ELF_LOADER = "/lib64/ld-linux-x86-64.so.2"  # PT_INTERP of the pinned CLI
+_NEEDED_LIBRARIES = (b"libasound.so.2", b"libgcc_s.so.1", b"libm.so.6", b"libc.so.6")
+_PROBE_TIMEOUT = 2  # Per probe; cancellation is checked between probes.
 
 
 class DependencyError(RuntimeError):
@@ -87,6 +90,125 @@ def _check_host():
         raise _unsupported("MicYou needs glibc 2.43 or newer. Update SteamOS/Bazzite before retrying.")
     if sys.version_info < (3, 11):
         raise _unsupported("MicYou setup needs Decky Loader with Python 3.11 or newer. Update Decky Loader.")
+
+
+def native_loader_environment(inherited):
+    """Use the same library search path for preflight and the server."""
+    env = dict(inherited)
+    original = env.get("LD_LIBRARY_PATH_ORIG")
+    path = original if getattr(sys, "frozen", False) else env.get("LD_LIBRARY_PATH")
+    # Do not let loader debugging, preloads or audit hooks change what is
+    # checked (or run code when the loader is only asked to list libraries).
+    for key in tuple(env):
+        if key.startswith("LD_") or key == "GLIBC_TUNABLES":
+            del env[key]
+    if path:
+        env["LD_LIBRARY_PATH"] = path
+    env.setdefault("HOME", str(Path.home()))
+    return env
+
+
+def pipewire_child_environment(inherited, uid, runtime_root="/run/user"):
+    """Return an environment with a validated per-user PipeWire runtime dir."""
+    env = dict(inherited)
+    path = Path(env.get("XDG_RUNTIME_DIR") or Path(runtime_root) / str(uid))
+    if not path.is_absolute():
+        raise RuntimeError("Invalid XDG_RUNTIME_DIR: path must be absolute")
+    try:
+        info = path.stat()
+    except OSError as exc:
+        raise RuntimeError("PipeWire runtime directory unavailable") from exc
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != uid or stat.S_IMODE(info.st_mode) != 0o700:
+        raise RuntimeError(f"Invalid PipeWire runtime directory: expected directory owned by UID {uid} with mode 0700")
+    env["XDG_RUNTIME_DIR"] = str(path)
+    return env
+
+
+def _probe(argv, env, cancelled, error):
+    _cancel(cancelled)
+    try:
+        result = subprocess.run(argv, env={**env, "LC_ALL": "C"}, timeout=_PROBE_TIMEOUT,
+                                stdin=subprocess.DEVNULL, capture_output=True, check=False)
+    except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+        _cancel(cancelled)
+        raise error from exc
+    _cancel(cancelled)
+    return result
+
+
+def _check_native_runtime(root, cancelled=None):
+    env = native_loader_environment(os.environ)
+    installation = DependencyError("The pinned MicYou CLI could not be loaded from its verified installation. Retry setup.")
+    if not os.access(_ELF_LOADER, os.X_OK):
+        raise _unsupported("The host lacks the x86-64 glibc loader required by MicYou.")
+    # --list maps the verified ELF and resolves DT_NEEDED / symbol versions;
+    # unlike running the CLI (even --version), it does not enter MicYou code.
+    result = _probe([_ELF_LOADER, "--list", str(root / "bin/micyou-cli")], env, cancelled, installation)
+    diagnostics = result.stderr + result.stdout
+    if re.search(rb"version [^\n]*GLIBC_[^\n]*not found", diagnostics):
+        raise _unsupported("The host glibc loader cannot satisfy the pinned MicYou CLI's GLIBC symbol versions.")
+    missing = re.search(rb"(?:error while loading shared libraries: ([\w.+-]+\.so(?:\.[\w.+-]+)*):|"
+                        rb"^\s*([\w.+-]+\.so(?:\.[\w.+-]+)*)\s+=>\s+not found\s*$)", diagnostics, re.M)
+    if missing:
+        soname = (missing[1] or missing[2]).decode("ascii")
+        raise DependencyError(f"Required MicYou runtime library is unavailable: {soname}. Check the host runtime and retry.")
+    if re.search(rb"version [^\n]*not found|undefined symbol:", diagnostics):
+        raise DependencyError("A required MicYou runtime library has an incompatible ABI. Check the host runtime and retry.")
+    # --list can return zero even on a version error; require a clean,
+    # recognizable listing, not just success status.
+    loaded = set(re.findall(rb"^\s*([^\s]+)\s+=>\s+/", result.stdout, re.M))
+    if result.returncode or result.stderr.strip() or not set(_NEEDED_LIBRARIES).issubset(loaded):
+        raise installation
+
+    alsa = DependencyError("The ALSA PipeWire runtime modules (PCM and control) could not be loaded. Check the host runtime and retry.")
+    result = _probe([_SYSTEM_PYTHON, "-I", "-S", "-B", str(Path(__file__).resolve()), "probe-alsa"], env, cancelled, alsa)
+    if result.returncode:
+        raise alsa
+
+    tools = {}
+    for name in ("pw-cli", "pw-loopback"):
+        unavailable = DependencyError(f"Required PipeWire runtime tool is unavailable: {name}. Check the host runtime and retry.")
+        path = shutil.which(name, path=env.get("PATH", os.defpath))
+        if not path or _probe([path, "--version"], env, cancelled, unavailable).returncode:
+            raise unavailable
+        tools[name] = path
+
+    session = DependencyError("The Decky user cannot reach its PipeWire session. Return to the SteamOS/Bazzite user session and retry.")
+    try:
+        env = pipewire_child_environment(env, os.getuid())
+    except RuntimeError as exc:
+        raise session from exc
+    # pw-cli reserves "internal" for its own local instance, not the user daemon.
+    if env.get("PIPEWIRE_REMOTE") == "internal":
+        raise session
+    # Read only: query the remote Core, without creating nodes, streams or
+    # loopbacks. Exit status alone need not mean the requested object exists.
+    result = _probe([tools["pw-cli"], "info", "0"], env, cancelled, session)
+    if result.returncode or not re.search(rb"^\s*type: PipeWire:Interface:Core/[0-9]+\s*$", result.stdout, re.M):
+        raise session
+
+
+def _probe_alsa_modules():
+    # The system libasound resolves its compiled-in module directory (or
+    # ALSA_PLUGIN_DIR) itself. Load/resolve modules, never open a PCM or mixer.
+    import ctypes
+
+    alsa = ctypes.CDLL("libasound.so.2")
+    alsa.snd_dlopen.argtypes = ctypes.c_char_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_size_t
+    alsa.snd_dlopen.restype = ctypes.c_void_p
+    alsa.snd_dlsym.argtypes = ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p
+    alsa.snd_dlsym.restype = ctypes.c_void_p
+    alsa.snd_dlclose.argtypes = (ctypes.c_void_p,)
+    for kind, version in ((b"pcm", b"_dlsym_pcm_001"), (b"ctl", b"_dlsym_control_001")):
+        handle = alsa.snd_dlopen(b"libasound_module_" + kind + b"_pipewire.so", os.RTLD_NOW, None, 0)
+        if not handle:
+            return False
+        try:
+            if not alsa.snd_dlsym(handle, b"_snd_" + kind + b"_pipewire_open", version):
+                return False
+        finally:
+            alsa.snd_dlclose(handle)
+    return True
 
 
 @contextlib.contextmanager
@@ -447,13 +569,15 @@ class DependencyManager:
         return self.runtime_dir / selected
 
     def verified_root(self):
-        """Rehash the selected installation; never download, repair or mutate it."""
+        """Rehash and preflight; never download, repair or mutate the installation."""
         _check_host()
         try:
             with self._cache() as cache:
-                return self._verified(cache, self._selected(cache))
+                root = self._verified(cache, self._selected(cache))
         except OSError as exc:
             raise DependencyError("The verified MicYou cache is unavailable. Retry setup.") from exc
+        _check_native_runtime(root)
+        return root
 
     def _remove_stage(self, cache, name):
         if not shutil.rmtree.avoids_symlink_attacks:
@@ -548,19 +672,27 @@ class DependencyManager:
                 except (FileNotFoundError, _CorruptIndex):
                     # Repair malformed contents in a safe regular index; fail
                     # closed for symlinks, hardlinks, and unsafe permissions.
-                    pass
+                    root = None
                 else:
                     report("verifying")
                     try:
-                        return self._verified(cache, selected, cancelled)
+                        root = self._verified(cache, selected, cancelled)
                     except (DependencyError, OSError):
                         _cancel(cancelled)
-                if sum(bool(_GENERATION.fullmatch(name)) for name in os.listdir(cache)) >= _MAX_GENERATIONS:
-                    raise _unsupported("The MicYou cache is full of retained installations. Reinstall Decky Mobile Mic to clear it safely.")
-                return self._install(cache, report, cancelled)
+                        root = None
+                if root is None:
+                    if sum(bool(_GENERATION.fullmatch(name)) for name in os.listdir(cache)) >= _MAX_GENERATIONS:
+                        raise _unsupported("The MicYou cache is full of retained installations. Reinstall Decky Mobile Mic to clear it safely.")
+                    root = self._install(cache, report, cancelled)
         except OSError as exc:
             raise DependencyError("MicYou setup could not safely read or write Decky's cache. Check permissions and free space, then retry.") from exc
+        # A host/session failure is not cache corruption. Keep the verified
+        # generation so a retry never downloads again solely for this error.
+        _check_native_runtime(root, cancelled)
+        return root
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["probe-alsa"]:
+        sys.exit(0 if _probe_alsa_modules() else 1)
     _worker(*sys.argv[1:])

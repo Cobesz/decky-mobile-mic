@@ -22,6 +22,10 @@ class ListenerFixture:
             (self.proc / "net" / protocol).write_text("header\n")
         self.inode = 100
 
+    def identity(self, guardian, started=1000):
+        fields = ["S", str(guardian)] + ["0"] * 17 + [str(started)]
+        (self.proc / "stat").write_text("123 (cli ) fixture) " + " ".join(fields))
+
     def socket(self, protocol, host, port, *, owned=True, state=None):
         address = ipaddress.ip_address(host)
         packed = address.packed
@@ -83,6 +87,15 @@ class OwnedListenerTests(unittest.TestCase):
         (self.fixture.proc / "net/tcp").unlink()
         self.assertIsNone(self.host("web", 9443, (10, "198.51.100.8")))
 
+    def test_listener_must_belong_to_the_guardians_original_child(self):
+        self.fixture.identity(999)
+        self.fixture.socket("tcp", "192.0.2.7", 9443)
+        with patch("plugin.main._interface_addresses", return_value=addresses((20, "192.0.2.7"))):
+            self.assertIsNone(_verified_host(123, "web", 9443, self.fixture.root, guardian_pid=998))
+            self.assertEqual(str(_verified_host(123, "web", 9443, self.fixture.root, guardian_pid=999)), "192.0.2.7")
+            with patch("plugin.main._process_start", side_effect=["1000", "1001"]):
+                self.assertIsNone(_verified_host(123, "web", 9443, self.fixture.root, guardian_pid=999))
+
     def test_interface_inventory_excludes_unusable_addresses(self):
         inventory = [
             {"ifindex": 2, "flags": ["UP"], "addr_info": [{"scope": "global", "local": "192.0.2.3"}]},
@@ -122,8 +135,10 @@ class ListenerReadinessTests(unittest.IsolatedAsyncioTestCase):
                                                             "url": "https://[fd00::8]:9443"}),
             ):
                 with self.subTest(mode=mode):
-                    proc = SimpleNamespace(pid=123, returncode=None, stdout=asyncio.StreamReader())
+                    proc = SimpleNamespace(pid=999, returncode=None, stdout=asyncio.StreamReader())
+                    fixture.identity(proc.pid)
                     supervisor.process = proc
+                    supervisor._cli_pid = 123
                     supervisor.mode = mode
                     reader = asyncio.create_task(supervisor._read_stdout(proc))
                     try:
@@ -138,7 +153,7 @@ class ListenerReadinessTests(unittest.IsolatedAsyncioTestCase):
                         await asyncio.sleep(0)
                         with patch.dict("os.environ", {"XDG_CONFIG_HOME": root}), patch(
                             "plugin.main._interface_addresses", return_value=addresses((10, "192.0.2.7"), (20, "fd00::8"))
-                        ), patch("plugin.main._verified_host", side_effect=lambda *a: _verified_host(*a, fixture.root)):
+                        ), patch("plugin.main._verified_host", side_effect=lambda *a, **kw: _verified_host(*a, fixture.root, **kw)):
                             self.assertEqual(await supervisor.get_connection_details(mode), expected)
                             self.assertIsNone(await supervisor.get_connection_details(other))
                             self.assertIsNone(await supervisor.get_connection_details(mode, port=8554))
@@ -151,10 +166,11 @@ class ListenerReadinessTests(unittest.IsolatedAsyncioTestCase):
         supervisor = ServerSupervisor()
         proc = SimpleNamespace(pid=123, returncode=None)
         supervisor.process, supervisor.mode = proc, "web"
+        supervisor._cli_pid = 456
         supervisor._record_started_listener(proc, "Web server started on port 9443")
         entered, release = asyncio.Event(), asyncio.Event()
 
-        async def inspect(_fn, *_args):
+        async def inspect(_fn, *_args, **_kwargs):
             entered.set()
             await release.wait()
             return ipaddress.ip_address("192.0.2.7")

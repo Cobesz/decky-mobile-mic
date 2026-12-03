@@ -170,6 +170,18 @@ test('details failure removes the address, status failure removes live presence,
   assert.equal(clientLabel({ ...unknown.connection, state: 'connected', count: null }), 'Connection unknown');
 });
 
+test('a valid null endpoint clears a previously verified address without alleging an RPC error', async () => {
+  let endpoint = address('web');
+  const h = harness({ getStatus: async () => status('web'), getDetails: async () => endpoint });
+  await h.refresh();
+  assert.ok(h.state.details?.url);
+  endpoint = null;
+  await h.refresh();
+  assert.equal(h.state.details, null);
+  assert.equal(h.state.error, null);
+  assert.equal(h.state.status.status, 'running');
+});
+
 test('failed action clears busy; poll recovery clears transport error without masking a backend error', async () => {
   const backendError = { ...status(), status: 'error', error: 'Server exited' };
   const h = harness({ getStatus: async () => backendError });

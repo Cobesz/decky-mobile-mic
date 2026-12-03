@@ -159,7 +159,7 @@ class DependencyLifecycleTests(unittest.IsolatedAsyncioTestCase):
     @staticmethod
     def guardian_fixture():
         child = SimpleNamespace(returncode=None, stdin=Mock(), stdout=asyncio.StreamReader(),
-                                stderr=Mock(readline=AsyncMock(return_value=b"started\n")),
+                                stderr=Mock(readline=AsyncMock(return_value=b"started 123\n")),
                                 wait=AsyncMock(return_value=0))
         child.stdin.close.side_effect = lambda: setattr(child, "returncode", 0)
         return child

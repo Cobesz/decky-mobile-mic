@@ -19,7 +19,7 @@ FRONTEND = ('dist/index.js', 'dist/index.js.map')
 NOTICES = ('decky-api-LGPL-2.1.txt', 'decky-template-BSD-3-Clause.txt', 'font-awesome-5.txt',
            'nayuki-qrcodegen-MIT.txt', 'qrcode-react-ISC.txt', 'react-icons-MIT.txt')
 WRAPPER = (
-    'main.py', 'plugin/main.py', 'plugin/dependency.py', 'plugin.json', 'package.json',
+    'main.py', 'plugin/main.py', 'plugin/dependency.py', 'plugin/server_guardian.py', 'plugin.json', 'package.json',
     'upstream/artifact-lock.json', 'src/index.tsx', 'pnpm-lock.yaml', 'rollup.config.js',
     'tsconfig.json', 'scripts/package-plugin.py', 'LICENSE', 'THIRD_PARTY_NOTICES.md',
     'README.md', 'USER-GUIDE.md', 'CONTRIBUTING.md', 'SECURITY.md', 'docs/ALPHA.md', 'docs/RELEASING.md',

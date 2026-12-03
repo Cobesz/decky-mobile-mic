@@ -210,6 +210,7 @@ class SupervisorTests(unittest.IsolatedAsyncioTestCase):
             await self.s.start_server("wifi")
         self.assertEqual((await self.s.get_status())["status"], "error")
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux guardian integration")
     async def test_connection_details_require_a_live_started_child(self):
         config_dir = self.root / "config/micyou"
         config_dir.mkdir(parents=True)

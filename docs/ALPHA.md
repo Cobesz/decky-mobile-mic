@@ -6,7 +6,7 @@ Install `decky-mobile-mic-v0.1.0-alpha.2.zip` directly in Decky. For installatio
 
 The ZIP contains the plugin, compiled frontend and rebuild sources. It does not contain the MicYou executable or AppImage. On first setup, the plugin downloads the official MicYou `v2.2.3` AppImage directly from upstream and checks its size and SHA-256 against the [artifact lock](../upstream/artifact-lock.json). It runs the verified AppImage in extraction mode, checks each required file, and caches those files in Decky’s plugin runtime directory. Setup does not start the microphone server.
 
-The host needs Linux x86-64, glibc 2.43 or newer, the system’s `/usr/bin/python3` and Decky’s Python 3.11 or newer. No terminal, FUSE, extra system packages or manual payload setup is needed. A working standalone MicYou AppImage does not establish that the extracted server will run under Decky.
+The host needs Linux x86-64, glibc 2.43 or newer, the system’s `/usr/bin/python3`, Decky’s Python 3.11 or newer, and a working PipeWire user session with the ALSA PipeWire modules and tools. Setup checks the native loader, audio modules and session without starting the server or changing audio settings. It does not install system packages. A working standalone MicYou AppImage does not establish that the extracted server will run under Decky.
 
 ## Source and relinking the frontend
 

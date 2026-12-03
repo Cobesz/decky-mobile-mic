@@ -66,7 +66,7 @@ class PluginPackageTest(unittest.TestCase):
         self.assertEqual(files, self.files)
         self.assertEqual(meta['wrapper_commit'], self.commit)
         self.assertFalse(meta['native_binaries_included'])
-        for required in ('main.py', 'plugin/main.py', 'plugin/dependency.py', 'plugin.json', 'LICENSE',
+        for required in ('main.py', 'plugin/main.py', 'plugin/dependency.py', 'plugin/server_guardian.py', 'plugin.json', 'LICENSE',
                          'upstream/artifact-lock.json', 'src/index.tsx', 'tsconfig.json', 'rollup.config.js',
                          'pnpm-lock.yaml', 'docs/ALPHA.md', 'THIRD_PARTY_NOTICES.md',
                          'CONTRIBUTING.md', 'SECURITY.md'):

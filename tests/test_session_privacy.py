@@ -40,7 +40,7 @@ class SessionPrivacyTests(unittest.IsolatedAsyncioTestCase):
     @staticmethod
     async def fake_child(*args, **kwargs):
         return SimpleNamespace(stdout=asyncio.StreamReader(), returncode=None, wait=AsyncMock(return_value=0),
-                               stdin=Mock(), stderr=Mock(readline=AsyncMock(return_value=b"started\n")))
+                               stdin=Mock(), stderr=Mock(readline=AsyncMock(return_value=b"started 123\n")))
 
     async def finish_child(self):
         proc = self.supervisor.process

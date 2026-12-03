@@ -112,7 +112,7 @@ def _run(runtime, device, inode, command):
                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         try:
             try:
-                os.write(2, b"started\n")
+                os.write(2, f"started {child.pid}\n".encode("ascii"))
             except BrokenPipeError:
                 pass  # Backend exited during launch; _watch observes EOF.
             _watch(child)

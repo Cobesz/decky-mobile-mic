@@ -12,7 +12,7 @@
 
 ## Install
 
-Requires x86-64 Linux, Decky Loader, and glibc 2.43 or newer.
+Requires x86-64 Linux, Decky Loader, glibc 2.43 or newer, and a working PipeWire audio session. See the [user guide](USER-GUIDE.md) for runtime details.
 
 1. In [GitHub Releases](https://github.com/Cobesz/decky-mobile-mic/releases), download `decky-mobile-mic-v0.1.0-alpha.2.zip` under **Assets**. Don’t use GitHub’s **Source code (zip)**.
 2. In [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader), enable **Developer Mode**, then choose **Settings → Developer → Install Plugin from ZIP File**. Select the ZIP without extracting it.
@@ -27,7 +27,7 @@ Put both devices on the same trusted local network. In Decky Mobile Mic, choose 
 | Mode | On your phone |
 | --- | --- |
 | **MicYou app / Wi-Fi** | Open the MicYou app and connect using the address and port shown in Decky. |
-| **Phone browser / Web** | Scan the QR code or open the shown HTTPS address in your mobile browser. Allow microphone access if prompted. |
+| **Phone browser / Web** | If Decky verifies an address, scan the QR code or open the shown HTTPS address in your mobile browser. Allow microphone access if prompted. |
 
 Select the MicYou virtual microphone in the receiving app if it appears, then use that app’s input test. A connection indicator alone doesn’t confirm that audio is reaching the app. Select **Stop** in Decky when you’re done. See the [user guide](USER-GUIDE.md) for troubleshooting.
 

@@ -6,9 +6,9 @@ Decky Mobile Mic lets you use your phone as a microphone in Game Mode through Mi
 
 1. Get `decky-mobile-mic-v0.1.0-alpha.2.zip` and check its SHA-256 against the checksum provided with the build. Do not use GitHub’s automatically generated source ZIP.
 2. In Decky settings, enable Developer Mode. Go to **Developer → Install Plugin from ZIP File** and select the ZIP as-is.
-3. While online, open **Decky Mobile Mic**. The plugin downloads and verifies the official MicYou `v2.2.3` AppImage (about 132 MB) and prepares what it needs. Wait for setup to show that MicYou is ready. You do not need a terminal, extra system packages, or a separate MicYou download on the host.
+3. While online, open **Decky Mobile Mic**. The plugin downloads and verifies the official MicYou `v2.2.3` AppImage (about 132 MB) and prepares what it needs. Wait for setup to show that MicYou is ready. The plugin does not ask you to use a terminal, install system packages, or download MicYou separately.
 
-The MicYou server needs Linux on x86-64 and glibc 2.43 or newer. This build has not yet been verified on SteamOS or Bazzite hardware. Installing the plugin, connecting a phone, and hearing audio are separate checks.
+The host needs x86-64 Linux, glibc 2.43 or newer, and a working user PipeWire session with the ALSA PipeWire modules and tools. **Ready** means setup and these runtime checks passed; it does not prove that the server, phone, or audio works. This build has not yet been verified on SteamOS or Bazzite hardware.
 
 ## Use your phone as a microphone
 
@@ -21,14 +21,14 @@ Use only a trusted local network. MicYou can listen on multiple network interfac
 
 ### Client history
 
-**Save client history for this session** is off by default. If enabled, Decky Mobile Mic saves connection times locally. App entries can also show the phone’s IP address, platform and any alias you add. Web entries are grouped together rather than saved per phone. Turning history off doesn’t delete old entries; use **Clear client history** for that. The plugin does not record audio.
+**Save client history for this session** is off by default. If enabled, Decky Mobile Mic keeps up to 128 most recently seen entries locally, including connection times. App entries can also show the phone’s IP address, platform and any alias you add. Web entries are grouped together rather than saved per phone. **Clear client history** removes existing entries but does not turn off saving for an active session. To stop saving, stop the server and leave saving off when you start it again. The plugin does not record audio.
 
 ## Troubleshooting and rollback
 
 - **Setup didn’t finish:** Check that you’re online and use **Retry MicYou setup** if it appears. The plugin can’t use an unavailable or changed upstream download. Don’t substitute an unofficial copy or bypass verification.
 - **The server won’t start:** If Decky reports an incompatible library, don’t replace system libraries to work around it. See the [alpha build details](docs/ALPHA.md) for requirements.
-- **The phone won’t connect:** Check the selected mode and network. Some networks block devices from reaching one another. Don’t open internet-facing ports to work around this.
-- **Connected, but no sound:** Check the phone’s microphone permission and the receiving app’s selected input.
+- **The phone won’t connect:** Check the selected mode and network. Decky hides the address and QR code when it cannot verify a single usable address. In Wi-Fi mode, try server discovery on the same trusted network. Don’t open internet-facing ports to work around this.
+- **Connected, but no sound:** Check the phone’s microphone permission and the receiving app’s selected input. MicYou can change the default input; if an abrupt shutdown leaves it changed, restore it in the system’s sound settings.
 
 ### Upgrade or roll back with a ZIP
 

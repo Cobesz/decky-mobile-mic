@@ -7,7 +7,6 @@ import os
 import re
 import secrets
 import shutil
-import socket
 import stat
 import subprocess
 import sys
@@ -221,9 +220,19 @@ def _interface_addresses():
     return addresses
 
 
-def _verified_host(pid, mode, port, proc_root=Path("/proc")):
+def _process_start(proc_dir, guardian_pid):
+    # The comm field can contain spaces and parentheses. The trailing fields
+    # contain PPID (field 4) and start time (field 22), which detects PID reuse.
+    fields = (proc_dir / "stat").read_text().rsplit(")", 1)[1].split()
+    return fields[19] if int(fields[1]) == guardian_pid else None
+
+
+def _verified_host(pid, mode, port, proc_root=Path("/proc"), *, guardian_pid=None):
     proc_dir = proc_root / str(pid)
     try:
+        started = _process_start(proc_dir, guardian_pid) if guardian_pid is not None else None
+        if guardian_pid is not None and not started:
+            return None
         interfaces = _interface_addresses()
         if not interfaces:
             return None
@@ -244,8 +253,10 @@ def _verified_host(pid, mode, port, proc_root=Path("/proc")):
         # Preserve the IPv4 UX on a single dual-stack interface, but do not
         # choose between multiple addresses in the preferred family.
         preferred = {addr for addr in hosts if addr.version == 4} or hosts
+        if guardian_pid is not None and _process_start(proc_dir, guardian_pid) != started:
+            return None
         return preferred.pop() if len(preferred) == 1 else None
-    except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError):
+    except (OSError, ValueError, TypeError, IndexError, KeyError, subprocess.SubprocessError):
         return None
 
 
@@ -261,7 +272,6 @@ class ServerSupervisor:
     HISTORY_MAX_KEY = len("native::") + HISTORY_MAX_LABEL + HISTORY_MAX_IP
     HISTORY_MAX_TIMESTAMP = 8_640_000_000_000  # JavaScript Date, in seconds.
 
-
     def __init__(self, plugin_dir=None, *, dependency=None):
         package_root = os.environ.get("DECKY_PLUGIN_DIR") or Path(__file__).resolve().parent.parent
         self.plugin_dir = Path(plugin_dir or package_root).resolve()
@@ -273,6 +283,7 @@ class ServerSupervisor:
         self._history_identity = None
         self.client_history = self._load_history()
         self.process = None
+        self._cli_pid = None
         self._stop_requested = False
         self.mode = None
         self.error = None
@@ -604,8 +615,10 @@ class ServerSupervisor:
                     raise RuntimeError("Timed out starting the MicYou server guardian.") from None
                 if startup == b"busy\n":
                     raise RuntimeError("A MicYou server is already running or stopping. Retry after it stops.")
-                if startup != b"started\n":
+                ready = re.fullmatch(rb"started ([1-9][0-9]{0,9})\n", startup)
+                if not ready:
                     raise RuntimeError("Could not start the MicYou server guardian or CLI.")
+                self._cli_pid = int(ready[1])
                 await asyncio.sleep(0.05)
                 if self.process.returncode is not None:
                     raise RuntimeError(f"MicYou CLI exited during startup (code {self.process.returncode})")
@@ -711,6 +724,7 @@ class ServerSupervisor:
             if proc.returncode and not self._stop_requested:
                 self.error = self.error or f"MicYou CLI exited unexpectedly (code {proc.returncode})"
         self.process = None
+        self._cli_pid = None
         self._stop_requested = False
         self.mode = None
         self._clear_connection_state()
@@ -745,7 +759,8 @@ class ServerSupervisor:
     async def get_connection_details(self, mode=None, port=None):
         mode = self.mode if mode is None else mode
         started = self._started_listener
-        if self._lock.locked() or not started or mode != self.mode:
+        cli_pid = self._cli_pid
+        if self._lock.locked() or not started or cli_pid is None or mode != self.mode:
             return None
         proc, started_mode, started_port = started
         if proc is not self.process or proc.returncode is not None or mode != started_mode:
@@ -754,9 +769,9 @@ class ServerSupervisor:
         # only if their explicit port matches the one announced by the child.
         if port is not None and (type(port) is not int or port != started_port):
             return None
-        address = await asyncio.to_thread(_verified_host, proc.pid, mode, started_port)
+        address = await asyncio.to_thread(_verified_host, cli_pid, mode, started_port, guardian_pid=proc.pid)
         if (address is None or self._lock.locked() or self._started_listener is not started
-                or self.process is not proc or proc.returncode is not None or self.mode != mode):
+                or self.process is not proc or proc.returncode is not None or self._cli_pid != cli_pid or self.mode != mode):
             return None
         host = str(address)
         details = {"mode": mode, "host": host, "port": started_port}

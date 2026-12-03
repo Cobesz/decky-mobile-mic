@@ -25,7 +25,7 @@ const retryDependency = callable<[], DependencyStatus>("retry_dependency");
 const getStatus = callable<[], Status>("get_status");
 const startServer = callable<[mode: Mode, rememberClients: boolean], Status>("start_server");
 const stopServer = callable<[], Status>("stop_server");
-const getDetails = callable<[mode: Mode, port?: number], Details>("get_connection_details");
+const getDetails = callable<[mode: Mode, port?: number], Details | null>("get_connection_details");
 type HistoryRow = { key: string; client_type: "native" | "web"; label?: string; ip?: string; first_seen: number; last_seen: number; alias: string };
 const getHistory = callable<[], HistoryRow[]>("get_client_history");
 const setAlias = callable<[key: string, alias: string], HistoryRow[]>("set_client_alias");
@@ -91,7 +91,7 @@ function createFrontendCoordinator(api: typeof rpc, publish: (snapshot: Snapshot
   const refreshDetails = (mode: Mode) => addresses.read(false, async current => {
     try {
       const next = await api.getDetails(mode);
-      if (next.mode !== mode) throw new Error("Connection details did not match the running mode.");
+      if (next && next.mode !== mode) throw new Error("Connection details did not match the running mode.");
       if (current()) update({ details: next, error: null });
     } catch (e) {
       if (current()) update({ details: null, error: String(e) });
@@ -230,7 +230,7 @@ function Content() {
       MicYou advertises the server on the local network and may listen on multiple network interfaces. Anyone who can reach the server could send audio. Use only on a trusted network, do not expose it to the internet, and stop it when finished.
     </div></PanelSectionRow>
     {!running && mode !== null && <PanelSectionRow><ToggleField label="I am on a trusted network" checked={trustedNetwork} disabled={busy} onChange={setTrustedNetwork} /></PanelSectionRow>}
-    {!running && mode !== null && status?.history_persistence_available && <PanelSectionRow><ToggleField label="Save client history for this session" description="Off by default. Saving keeps connection times and, for the MicYou app, the platform and IP address on this device. Existing history is kept until cleared." checked={rememberClients} disabled={busy} onChange={setRememberClients} /></PanelSectionRow>}
+    {!running && mode !== null && status?.history_persistence_available && <PanelSectionRow><ToggleField label="Save client history for this session" description="Off by default. Keeps up to 128 most recently seen entries on this device, including connection times and app platform and IP address." checked={rememberClients} disabled={busy} onChange={setRememberClients} /></PanelSectionRow>}
     <PanelSectionRow><ButtonItem layout="below" disabled={!status || busy || (!running && (!dependencyReady || mode === null || !trustedNetwork))} onClick={toggleServer}>{busy ? "Please wait…" : running ? "Stop server" : !status ? "Server status unavailable" : !dependencyReady ? "MicYou setup required" : mode === null ? "Select a connection mode" : `Start ${mode === "wifi" ? "Wi-Fi" : "Web"}`}</ButtonItem></PanelSectionRow>
     <PanelSectionRow><div role="status" style={{ padding: "8px 12px", lineHeight: 1.4 }}>Server process: {busy ? running ? "Stopping…" : "Starting…" : !status ? "Unknown" : running ? "Running" : status.status === "error" ? "Error" : "Stopped"}{running && !busy && status.mode ? ` (${status.mode})` : ""}.</div></PanelSectionRow>
     <PanelSectionRow><div role="status" style={{ padding: "8px 12px", lineHeight: 1.4 }}>Client: {running && !busy ? connectionLabel : !status || busy ? "Connection unknown" : "Not available while server is stopped"}. Connected does not mean audio is audible.</div></PanelSectionRow>
@@ -253,8 +253,8 @@ function Content() {
       <div>If saving is on for this session, clearing history does not turn it off. New activity may be saved.</div>
       {historyError && <div role="alert" style={{ color: "#ffb4ab", overflowWrap: "anywhere" }}>{historyError}</div>}
     </div></PanelSectionRow>
-    {running && !busy && !details && !error && <PanelSectionRow><div role="status" style={{ padding: "8px 12px" }}>Loading connection details…</div></PanelSectionRow>}
-    {running && details && (details.mode === "wifi" ? <PanelSectionRow><div style={{ padding: "8px 12px", overflowWrap: "anywhere" }}><b>MicYou app / Wi-Fi</b><br />{details.host}:{details.port}<br />Open MicYou on your phone on the same LAN; discover the server or enter these details manually.</div></PanelSectionRow> : details.url ? <PanelSectionRow><div style={{ padding: "8px 12px", textAlign: "center", overflowWrap: "anywhere" }}><b>Browser / Web</b><br />{details.url}<br /><div style={{ margin: "10px auto", width: 176, background: "white", padding: 8, display: "inline-block" }}><QRCodeSVG value={details.url} size={160} title={`QR code for browser URL ${details.url}`} aria-label={`QR code for browser URL ${details.url}`} /></div><br />Scan to open the browser client. This QR is not for native MicYou-app pairing.</div></PanelSectionRow> : <PanelSectionRow><div role="alert" style={{ padding: "8px 12px" }}>Web address unavailable; no LAN address could be determined.</div></PanelSectionRow>)}
+    {running && !busy && !details && !error && <PanelSectionRow><div role="status" style={{ padding: "8px 12px" }}>No connection address verified yet. If several network interfaces are active, Decky cannot choose an address for you.</div></PanelSectionRow>}
+    {running && details && (details.mode === "wifi" ? <PanelSectionRow><div style={{ padding: "8px 12px", overflowWrap: "anywhere" }}><b>MicYou app / Wi-Fi</b><br />{details.host.includes(":") ? `[${details.host}]` : details.host}:{details.port}<br />Open MicYou on your phone on the same LAN; discover the server or enter these details manually.</div></PanelSectionRow> : details.url ? <PanelSectionRow><div style={{ padding: "8px 12px", textAlign: "center", overflowWrap: "anywhere" }}><b>Browser / Web</b><br />{details.url}<br /><div style={{ margin: "10px auto", width: 176, background: "white", padding: 8, display: "inline-block" }}><QRCodeSVG value={details.url} size={160} title={`QR code for browser URL ${details.url}`} aria-label={`QR code for browser URL ${details.url}`} /></div><br />Scan to open the browser client. This QR is not for native MicYou-app pairing.</div></PanelSectionRow> : <PanelSectionRow><div role="alert" style={{ padding: "8px 12px" }}>Web address unavailable; no LAN address could be determined.</div></PanelSectionRow>)}
     {(error || status?.error) && <PanelSectionRow><div role="alert" style={{ color: "#ffb4ab", padding: "8px 12px", overflowWrap: "anywhere" }}>{error || status?.error}</div></PanelSectionRow>}
   </PanelSection>;
 }

@@ -34,6 +34,7 @@ jobs:
       - name: Build frontend
         run: |
           pnpm exec tsc --noEmit
+          node --test tests/frontend-order.test.mjs
           pnpm build
           test -s dist/index.js
       - name: Build and verify the direct-install wrapper ZIP

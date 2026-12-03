@@ -34,7 +34,6 @@ class DependencyLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.manager.verified_root.return_value = self.installed
         self.factory = stack.enter_context(patch.object(backend, "DependencyManager", return_value=self.manager))
         self.spawn = stack.enter_context(patch.object(backend.asyncio, "create_subprocess_exec", new_callable=AsyncMock))
-        self.stop = stack.enter_context(patch.object(backend.os, "killpg"))
         stack.enter_context(patch.object(backend, "pipewire_child_environment", side_effect=lambda env, uid: env))
         self.plugin = backend.Plugin()
         self.addAsyncCleanup(self.plugin._unload)
@@ -136,33 +135,40 @@ class DependencyLifecycleTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_verified_start_uses_runtime_path_and_active_retry_does_not_repair(self):
         await self.ready()
-        child = SimpleNamespace(pid=1234, returncode=None, stdout=asyncio.StreamReader(), wait=AsyncMock(return_value=0))
+        child = self.guardian_fixture()
         self.spawn.return_value = child
-
-        def fake_stop(pid, sig):
-            self.assertEqual((pid, sig), (child.pid, backend.signal.SIGINT))
-            child.returncode = 0
-
-        self.stop.side_effect = fake_stop
-        self.assertEqual((await self.plugin.start_server("web"))["status"], "running")
-        self.assertEqual(self.spawn.await_args.args, (str(self.installed / "bin/micyou-cli"), "serve", "--mode", "web", "--quiet"))
+        with patch.object(backend.sys, "platform", "linux"):
+            self.assertEqual((await self.plugin.start_server("web"))["status"], "running")
+        args = self.spawn.await_args.args
+        self.assertEqual(args[:4], ("/usr/bin/python3", "-I", "-S", "-B"))
+        self.assertEqual(Path(args[4]).name, "server_guardian.py")
+        info = self.runtime.stat()
+        self.assertEqual(args[5:], (str(self.runtime), str(info.st_dev), str(info.st_ino),
+                                    str(self.installed / "bin/micyou-cli"), "serve", "--mode", "web", "--quiet"))
+        child.stdin.write.assert_called_once_with(b"S")
         self.manager.verified_root.assert_called_once_with()
         # Even a stale retryable error must not trigger repair for a live child.
         self.plugin.dependency._fail("stale status", retryable=True)
         self.assertFalse((await self.plugin.retry_dependency())["retryable"])
         self.manager.ensure.assert_called_once()
         await self.plugin._unload()
-        self.stop.assert_called_once()
+        child.stdin.close.assert_called_once()
         self.assertIsNone(self.plugin.supervisor.process)
         child.wait.assert_awaited_once()
+
+    @staticmethod
+    def guardian_fixture():
+        child = SimpleNamespace(returncode=None, stdin=Mock(), stdout=asyncio.StreamReader(),
+                                stderr=Mock(readline=AsyncMock(return_value=b"started\n")),
+                                wait=AsyncMock(return_value=0))
+        child.stdin.close.side_effect = lambda: setattr(child, "returncode", 0)
+        return child
 
     async def test_frozen_linux_child_uses_system_library_path_and_keeps_pipewire(self):
         await self.ready()
         for frozen, original, expected in ((True, None, None), (True, "/system/lib", "/system/lib"), (False, None, "/decky/_internal")):
             with self.subTest(frozen=frozen, original=original):
-                child = SimpleNamespace(pid=1234, returncode=None, stdout=asyncio.StreamReader(), wait=AsyncMock(return_value=0))
-                self.spawn.return_value = child
-                self.stop.side_effect = lambda *_: setattr(child, "returncode", 0)
+                self.spawn.return_value = self.guardian_fixture()
                 with patch.object(backend.sys, "platform", "linux"), patch.object(backend.sys, "frozen", frozen, create=True), patch.dict(os.environ):
                     os.environ.update(LD_LIBRARY_PATH="/decky/_internal", PIPEWIRE_REMOTE="test-pipewire")
                     os.environ.pop("LD_LIBRARY_PATH_ORIG", None)
@@ -202,6 +208,31 @@ class DependencyLifecycleTests(unittest.IsolatedAsyncioTestCase):
             await start
         await unload
         self.spawn.assert_not_awaited()
+
+    async def test_cancelled_spawn_never_arms_guardian(self):
+        await self.ready()
+        child = self.guardian_fixture()
+        entered, release, closed = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        child.stdin.close.side_effect = closed.set
+
+        async def late_spawn(*args, **kwargs):
+            entered.set()
+            await release.wait()
+            return child
+
+        self.spawn.side_effect = late_spawn
+        with patch.object(backend.sys, "platform", "linux"):
+            operation = asyncio.create_task(self.plugin.start_server("wifi"))
+            try:
+                await asyncio.wait_for(entered.wait(), 2)
+                operation.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await operation
+            finally:
+                release.set()
+            await asyncio.wait_for(closed.wait(), 2)
+        child.stdin.write.assert_not_called()
+        self.assertIsNone(self.plugin.supervisor.process)
 
     async def test_unload_cancels_worker_and_uninstall_only_removes_private_runtime(self):
         self.private.mkdir()

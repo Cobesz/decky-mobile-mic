@@ -34,12 +34,13 @@ class SessionPrivacyTests(unittest.IsolatedAsyncioTestCase):
         self.supervisor = self.plugin.supervisor
         stack.enter_context(patch.object(self.supervisor, "_preflight"))
         stack.enter_context(patch("plugin.main.pipewire_child_environment", side_effect=lambda env, uid: env))
-        self.spawn = stack.enter_context(patch("plugin.main.asyncio.create_subprocess_exec", side_effect=self.fake_child))
+        self.spawn = stack.enter_context(patch.object(self.supervisor, "_spawn_guardian", side_effect=self.fake_child))
         self.addAsyncCleanup(self.finish_child)
 
     @staticmethod
     async def fake_child(*args, **kwargs):
-        return SimpleNamespace(stdout=asyncio.StreamReader(), returncode=None, wait=AsyncMock(return_value=0))
+        return SimpleNamespace(stdout=asyncio.StreamReader(), returncode=None, wait=AsyncMock(return_value=0),
+                               stdin=Mock(), stderr=Mock(readline=AsyncMock(return_value=b"started\n")))
 
     async def finish_child(self):
         proc = self.supervisor.process

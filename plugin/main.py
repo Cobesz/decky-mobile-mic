@@ -5,7 +5,6 @@ import logging
 import os
 import re
 import shutil
-import signal
 import socket
 import stat
 import sys
@@ -162,7 +161,8 @@ class DependencyLifecycle:
 
 class ServerSupervisor:
     MODES = {"wifi", "web"}
-    STOP_TIMEOUT = 3
+    START_TIMEOUT = 3
+    STOP_TIMEOUT = 4  # Guardian's SIGINT grace is three seconds.
 
     def __init__(self, plugin_dir=None, *, dependency=None):
         package_root = os.environ.get("DECKY_PLUGIN_DIR") or Path(__file__).resolve().parent.parent
@@ -174,6 +174,7 @@ class ServerSupervisor:
         self.history_warning = None
         self.client_history = self._load_history()
         self.process = None
+        self._stop_requested = False
         self.mode = None
         self.error = None
         self.connection_state = {"state": "waiting", "client_type": None, "label": None, "ip": None, "count": None}
@@ -322,6 +323,34 @@ class ServerSupervisor:
         if not resources.is_dir() or not os.access(resources, os.R_OK):
             raise RuntimeError(f"MicYou resources missing/unreadable at {resources}; package lib/micyou/resources")
 
+    async def _spawn_guardian(self, executable, mode, env):
+        if not sys.platform.startswith("linux"):
+            raise RuntimeError("The MicYou server requires Linux.")
+        if self.dependency is not None:
+            runtime = self.dependency.runtime_dir
+            device, inode = self.dependency.runtime_identity
+        else:
+            runtime = self.plugin_dir  # Standalone fixture callers only.
+            info = runtime.stat()
+            device, inode = info.st_dev, info.st_ino
+        # A cancelled asyncio spawn must not kill the guardian during startup.
+        # It won't launch the CLI until the backend explicitly sends a byte.
+        task = asyncio.create_task(asyncio.create_subprocess_exec(
+            "/usr/bin/python3", "-I", "-S", "-B", str(Path(__file__).with_name("server_guardian.py")),
+            str(runtime), str(device), str(inode), str(executable), "serve", "--mode", mode, "--quiet",
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+            env=env, start_new_session=True,
+        ))
+        try:
+            return await asyncio.shield(task)
+        except asyncio.CancelledError:
+            def close_unused_spawn(done):
+                if not done.cancelled() and done.exception() is None:
+                    done.result().stdin.close()
+
+            task.add_done_callback(close_unused_spawn)
+            raise
+
     async def start_server(self, mode, remember_clients=False):
         if mode not in self.MODES:
             raise ValueError("mode must be 'wifi' or 'web'")
@@ -350,23 +379,30 @@ class ServerSupervisor:
                 if sys.platform.startswith("linux"):
                     env = native_loader_environment(env)
                     env = pipewire_child_environment(env, os.getuid())
-                self.process = await asyncio.create_subprocess_exec(
-                    str(executable), "serve", "--mode", mode, "--quiet",
-                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
-                    env=env, start_new_session=True,
-                )
+                self.process = await self._spawn_guardian(executable, mode, env)
+                if self.dependency is not None and self.dependency.closed:
+                    raise RuntimeError("MicYou plugin is unloading.")
                 # The choice belongs to this child, never to the next start.
                 self._stdout_task = asyncio.create_task(self._read_stdout(
                     self.process, remember_clients=remember_clients and self.history_path is not None,
                 ))
+                self.process.stdin.write(b"S")
+                try:
+                    startup = await asyncio.wait_for(self.process.stderr.readline(), self.START_TIMEOUT)
+                except asyncio.TimeoutError:
+                    raise RuntimeError("Timed out starting the MicYou server guardian.") from None
+                if startup == b"busy\n":
+                    raise RuntimeError("A MicYou server is already running or stopping. Retry after it stops.")
+                if startup != b"started\n":
+                    raise RuntimeError("Could not start the MicYou server guardian or CLI.")
                 await asyncio.sleep(0.05)
                 if self.process.returncode is not None:
                     raise RuntimeError(f"MicYou CLI exited during startup (code {self.process.returncode})")
                 return await self.get_status()
-            except Exception as exc:
-                self.error = str(exc)
-                if self.process and self.process.returncode is None:
-                    await self._terminate()
+            except (Exception, asyncio.CancelledError) as exc:
+                if not isinstance(exc, asyncio.CancelledError):
+                    self.error = str(exc)
+                await self._terminate()
                 raise
 
     async def _read_stdout(self, proc, *, remember_clients=False):
@@ -437,36 +473,27 @@ class ServerSupervisor:
 
     async def _terminate(self):
         proc = self.process
-        stop_requested = False
-        try:
-            if proc and proc.returncode is None:
-                stop_requested = True
-                try:
-                    os.killpg(proc.pid, signal.SIGINT)
-                except ProcessLookupError:
-                    pass
-                try:
-                    await asyncio.wait_for(proc.wait(), self.STOP_TIMEOUT)
-                except asyncio.TimeoutError:
-                    try:
-                        os.killpg(proc.pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
-                    await proc.wait()
-            elif proc:
-                await proc.wait()
-            if proc and proc.returncode and not stop_requested:
+        if proc:
+            self._stop_requested |= proc.returncode is None
+            proc.stdin.close()
+            try:
+                await asyncio.wait_for(proc.wait(), self.STOP_TIMEOUT)
+            except asyncio.TimeoutError:
+                # Never kill the guardian or relinquish the in-process handle
+                # while it is still responsible for cleanup and the lock.
+                raise RuntimeError("MicYou is still stopping; retry after cleanup.") from None
+            if proc.returncode and not self._stop_requested:
                 self.error = self.error or f"MicYou CLI exited unexpectedly (code {proc.returncode})"
-        finally:
-            self.process = None
-            self.mode = None
-            self._clear_connection_state()
-            reader = self._stdout_task
-            self._stdout_task = None
-            if reader and not reader.done():
-                reader.cancel()
-            if reader:
-                await asyncio.gather(reader, return_exceptions=True)
+        self.process = None
+        self._stop_requested = False
+        self.mode = None
+        self._clear_connection_state()
+        reader = self._stdout_task
+        self._stdout_task = None
+        if reader and not reader.done():
+            reader.cancel()
+        if reader:
+            await asyncio.gather(reader, return_exceptions=True)
 
     async def stop_server(self):
         async with self._lock:
@@ -480,8 +507,8 @@ class ServerSupervisor:
                     "history_persistence_available": self.persistence_available, "history_warning": self.history_warning}
         if self.process:
             returncode = self.process.returncode
-            if returncode:
-                self.error = f"MicYou CLI exited unexpectedly (code {returncode})"
+            if returncode and not self._stop_requested:
+                self.error = self.error or f"MicYou CLI exited unexpectedly (code {returncode})"
             self.mode = None
         if self.process is not None:
             self.connection_state = {"state": "waiting", "client_type": None, "label": None, "ip": None, "count": None}

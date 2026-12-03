@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -104,6 +105,7 @@ class SupervisorTests(unittest.IsolatedAsyncioTestCase):
         self.s._parse_connection_line("routine log line")
         self.assertEqual(self.s.connection_state["state"], "unknown")
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux guardian integration")
     async def test_stdout_is_drained_and_connection_resets_on_stop(self):
         self.s.executable.write_text("#!/usr/bin/env python3\nimport signal,sys,time\nprint('[mic] connected: MicYou Android (192.0.2.9)', flush=True)\nfor _ in range(20000): print('noise'*20, flush=True)\nsignal.signal(signal.SIGINT, lambda *_: sys.exit(0))\nwhile True: time.sleep(.1)\n")
         self.s.executable.chmod(0o755)
@@ -184,6 +186,7 @@ class SupervisorTests(unittest.IsolatedAsyncioTestCase):
             else:
                 os.environ["DECKY_PLUGIN_SETTINGS_DIR"] = old
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux guardian integration")
     async def test_modes_lifecycle_duplicate_and_exact_argv(self):
         for index, mode in enumerate(("wifi", "web"), start=1):
             result = await self.s.start_server(mode)
@@ -251,6 +254,7 @@ class SupervisorTests(unittest.IsolatedAsyncioTestCase):
             else:
                 os.environ["DECKY_PLUGIN_DIR"] = original
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux guardian integration")
     async def test_requested_sigint_exit_is_not_reported_as_crash(self):
         script = chr(10).join([
             "#!/usr/bin/env python3",
@@ -273,6 +277,7 @@ class SupervisorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(status["connection"]["state"], "waiting")
         self.assertIsNone(self.s._stdout_task)
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux guardian integration")
     async def test_unexpected_nonzero_exit_is_error(self):
         self.s.executable.write_text("#!/usr/bin/env python3\nprint('[mic] connected: MicYou iOS (192.0.2.21)', flush=True)\nimport time\ntime.sleep(.4)\nraise SystemExit(7)\n")
         self.s.executable.chmod(0o755)
@@ -285,6 +290,7 @@ class SupervisorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(status["connection"]["state"], "waiting")
         self.assertIsNone(status["connection"]["ip"])
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux guardian integration")
     async def test_stop_after_crashed_child_clears_connection_and_reader(self):
         script = chr(10).join([
             "#!/usr/bin/env python3",
@@ -310,6 +316,7 @@ class SupervisorTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(status["connection"]["ip"])
         self.assertIsNone(self.s._stdout_task)
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux guardian integration")
     async def test_unload_kills_and_reaps_sigint_ignoring_child(self):
         self.s.executable.write_text("#!/usr/bin/env python3\nimport signal,time\nsignal.signal(signal.SIGINT, signal.SIG_IGN)\nopen(%r,'w').write('ready')\nwhile True: time.sleep(.1)\n" % str(self.root / "ignore.ready"))
         self.s.executable.chmod(0o755)
@@ -326,8 +333,9 @@ class SupervisorTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(plugin._unload(), timeout=4)
         self.assertIsNone(self.s.process)
         self.assertIsNotNone(proc.returncode)
-        self.assertLessEqual(proc.returncode, -9)
+        self.assertEqual(proc.returncode, 128 + 9)  # Guardian encodes CLI signal exits.
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux guardian integration")
     async def test_unload_stops_owned_process(self):
         plugin = Plugin()
         plugin.supervisor = self.s

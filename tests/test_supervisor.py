@@ -207,38 +207,15 @@ class SupervisorTests(unittest.IsolatedAsyncioTestCase):
             await self.s.start_server("wifi")
         self.assertEqual((await self.s.get_status())["status"], "error")
 
-    async def test_connection_details_use_getaddrinfo_and_configured_ports(self):
-        config_home = self.root / "config"
-        config_dir = config_home / "micyou"
+    async def test_connection_details_require_a_live_started_child(self):
+        config_dir = self.root / "config/micyou"
         config_dir.mkdir(parents=True)
         (config_dir / "server.json").write_text(json.dumps({"port": 9561, "webPort": 9443}))
-        original = os.environ.get("XDG_CONFIG_HOME")
-        os.environ["XDG_CONFIG_HOME"] = str(config_home)
-        records = [
-            (2, 1, 6, "", ("127.0.0.1", 0)),
-            (2, 1, 6, "", ("192.0.2.25", 0)),
-        ]
-        try:
-            with patch("plugin.main.socket.getaddrinfo", return_value=records):
-                wifi = await self.s.get_connection_details("wifi")
-                web = await self.s.get_connection_details("web")
-            self.assertEqual(wifi, {"mode": "wifi", "host": "192.0.2.25", "port": 9561})
-            self.assertEqual(web, {"mode": "web", "host": "192.0.2.25", "port": 9443,
-                                   "url": "https://192.0.2.25:9443"})
-        finally:
-            if original is None:
-                os.environ.pop("XDG_CONFIG_HOME", None)
-            else:
-                os.environ["XDG_CONFIG_HOME"] = original
-
-    async def test_connection_details_default_ports_and_override_validation(self):
-        with patch("plugin.main.socket.getaddrinfo", return_value=[
-            (2, 1, 6, "", ("192.0.2.26", 0)),
-        ]):
-            self.assertEqual((await self.s.get_connection_details("wifi"))["port"], 8554)
-            self.assertEqual((await self.s.get_connection_details("web"))["port"], 8443)
-            with self.assertRaises(ValueError):
-                await self.s.get_connection_details("web", port=0)
+        with patch.dict(os.environ, {"XDG_CONFIG_HOME": str(config_dir.parent)}):
+            self.assertIsNone(await self.s.get_connection_details("wifi"))
+            await self.s.start_server("wifi")  # The fixture does not emit a readiness line.
+            self.assertIsNone(await self.s.get_connection_details("wifi"))
+            self.assertIsNone(await self.s.get_connection_details("web"))
 
     async def test_package_root_finds_binary_and_resources(self):
         original = os.environ.get("DECKY_PLUGIN_DIR")

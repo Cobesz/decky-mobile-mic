@@ -1,5 +1,6 @@
 """Provision and supervise the pinned MicYou CLI without running it during setup."""
 import asyncio
+import ipaddress
 import json
 import logging
 import os
@@ -7,6 +8,7 @@ import re
 import shutil
 import socket
 import stat
+import subprocess
 import sys
 import tempfile
 import threading
@@ -159,6 +161,94 @@ class DependencyLifecycle:
             _LOG.warning("Could not remove the MicYou dependency directory", exc_info=True)
 
 
+
+def _owned_binds(proc_dir, port, protocol):
+    """Read the child's socket inodes; the network tables alone aren't per-PID."""
+    inodes = set()
+    for fd in (proc_dir / "fd").iterdir():
+        try:
+            match = re.fullmatch(r"socket:\[([0-9]+)\]", os.readlink(fd))
+        except FileNotFoundError:  # An unrelated descriptor may have closed.
+            continue
+        if match:
+            inodes.add(match[1])
+    binds = set()
+    state = "0A" if protocol == "tcp" else "07"  # LISTEN / unconnected UDP
+    for suffix in ("", "6"):
+        try:
+            table = (proc_dir / "net" / (protocol + suffix)).open(encoding="ascii")
+        except FileNotFoundError:
+            if suffix:  # The kernel may have no IPv6 stack.
+                continue
+            raise
+        with table:
+            next(table, None)  # header
+            for row in table:
+                fields = row.split()
+                if len(fields) < 10 or fields[3] != state or fields[9] not in inodes:
+                    continue
+                address_hex, port_hex = fields[1].split(":")
+                if int(port_hex, 16) != port:
+                    continue
+                if len(address_hex) != (32 if suffix else 8):
+                    raise ValueError("Invalid address in proc socket table")
+                # Linux prints the address as native-endian 32-bit words.
+                packed = b"".join(int(address_hex[i:i+8], 16).to_bytes(4, sys.byteorder)
+                                  for i in range(0, len(address_hex), 8))
+                address = ipaddress.ip_address(packed)
+                binds.add(getattr(address, "ipv4_mapped", None) or address)
+    return binds
+
+
+def _interface_addresses():
+    ip_tool = shutil.which("ip", path="/usr/bin:/usr/sbin:/bin:/sbin")
+    if not ip_tool:
+        return []
+    result = subprocess.run([ip_tool, "-j", "address", "show", "up", "scope", "global"],
+                            capture_output=True, check=True, timeout=1, env={"LC_ALL": "C"})
+    addresses = []
+    for interface in json.loads(result.stdout):
+        flags = interface["flags"]
+        if "UP" not in flags or "LOWER_UP" not in flags or "DORMANT" in flags or "LOOPBACK" in flags:
+            continue
+        for item in interface.get("addr_info", []):
+            if item["scope"] != "global" or any(item.get(flag) for flag in ("tentative", "dadfailed", "deprecated")):
+                continue
+            address = ipaddress.ip_address(item["local"])
+            if (not address.is_unspecified and not address.is_loopback and not address.is_link_local
+                    and not address.is_multicast and not getattr(address, "scope_id", None)):
+                addresses.append((interface["ifindex"], address))
+    return addresses
+
+
+def _verified_host(pid, mode, port, proc_root=Path("/proc")):
+    proc_dir = proc_root / str(pid)
+    try:
+        interfaces = _interface_addresses()
+        if not interfaces:
+            return None
+        tcp = _owned_binds(proc_dir, port, "tcp")
+        udp = _owned_binds(proc_dir, port + 1, "udp") if mode == "wifi" else None
+        if not tcp or (udp is not None and not udp):
+            return None
+
+        def covers(binds, address):
+            # Never infer IPv4 coverage from an IPv6 wildcard: it can be v6-only.
+            return address in binds or any(b.is_unspecified and b.version == address.version for b in binds)
+
+        candidates = {(index, addr) for index, addr in interfaces
+                      if covers(tcp, addr) and (udp is None or covers(udp, addr))}
+        if len({index for index, _ in candidates}) != 1:
+            return None
+        hosts = {addr for _, addr in candidates}
+        # Preserve the IPv4 UX on a single dual-stack interface, but do not
+        # choose between multiple addresses in the preferred family.
+        preferred = {addr for addr in hosts if addr.version == 4} or hosts
+        return preferred.pop() if len(preferred) == 1 else None
+    except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError):
+        return None
+
+
 class ServerSupervisor:
     MODES = {"wifi", "web"}
     START_TIMEOUT = 3
@@ -179,6 +269,7 @@ class ServerSupervisor:
         self.error = None
         self.connection_state = {"state": "waiting", "client_type": None, "label": None, "ip": None, "count": None}
         self._stdout_task = None
+        self._started_listener = None
         self._lock = asyncio.Lock()
         self.dependency = dependency
 
@@ -429,13 +520,28 @@ class ServerSupervisor:
                     # A chunk ending in newline terminates each preceding part.
                     # The final part remains buffered for the next read.
                     if index < len(parts) - 1:
-                        self._parse_connection_line(
-                            pending.decode("utf-8", errors="replace").rstrip("\r"),
-                            remember_clients=remember_clients,
-                        )
+                        line = pending.decode("utf-8", errors="replace").rstrip("\r")
+                        self._record_started_listener(proc, line)
+                        self._parse_connection_line(line, remember_clients=remember_clients)
                         pending.clear()
         except (asyncio.CancelledError, OSError):
             pass
+        finally:
+            if self._started_listener and self._started_listener[0] is proc:
+                self._started_listener = None
+
+    def _record_started_listener(self, proc, line):
+        # v2.2.3's serve.rs prints the service.rs result only after startup
+        # succeeds, even with --quiet. It gives the port, not the bound IP.
+        if proc is not self.process or proc.returncode is not None:
+            return
+        match = re.fullmatch(r"(Server|Web server) started on port ([0-9]{1,5})", line)
+        if not match:
+            return
+        mode = "web" if match[1] == "Web server" else "wifi"
+        port = int(match[2])
+        if mode == self.mode and 1 <= port <= (65535 if mode == "web" else 65534):
+            self._started_listener = (proc, mode, port)
 
     def _clear_connection_state(self, state="waiting"):
         self.connection_state = {"state": state, "client_type": None, "label": None, "ip": None, "count": None}
@@ -516,48 +622,28 @@ class ServerSupervisor:
                 "connection": self.connection_state, "history_persistence_available": self.persistence_available,
                 "history_warning": self.history_warning}
 
-    def _configured_port(self, mode):
-        default = 8554 if mode == "wifi" else 8443
-        config_root = Path(os.environ.get("XDG_CONFIG_HOME") or (Path.home() / ".config"))
-        config_path = config_root / "micyou" / "server.json"
-        try:
-            with config_path.open(encoding="utf-8") as config_file:
-                config = json.load(config_file)
-        except (OSError, ValueError):
-            return default
-        key = "port" if mode == "wifi" else "webPort"
-        value = config.get(key, default) if isinstance(config, dict) else default
-        if isinstance(value, bool):
-            raise ValueError(f"{key} in {config_path} must be an integer port")
-        try:
-            value = int(value)
-        except (TypeError, ValueError):
-            raise ValueError(f"{key} in {config_path} must be an integer port")
-        if not 1 <= value <= 65535:
-            raise ValueError(f"{key} in {config_path} must be between 1 and 65535")
-        return value
-
     async def get_connection_details(self, mode=None, port=None):
-        mode = mode or self.mode
-        if mode not in self.MODES:
-            raise ValueError("mode must be 'wifi' or 'web'")
-        port = self._configured_port(mode) if port is None else port
-        if isinstance(port, bool):
-            raise ValueError("port must be an integer between 1 and 65535")
-        try:
-            port = int(port)
-        except (TypeError, ValueError):
-            raise ValueError("port must be an integer between 1 and 65535")
-        if not 1 <= port <= 65535:
-            raise ValueError("port must be between 1 and 65535")
-        records = socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)
-        host = next((record[4][0] for record in records if not record[4][0].startswith("127.")), None)
-        if not host:
-            raise RuntimeError("No non-loopback IPv4 LAN address found")
-        if mode == "wifi":
-            return {"mode": mode, "host": host, "port": int(port)}
-        url = f"https://{host}:{int(port)}"
-        return {"mode": mode, "host": host, "port": int(port), "url": url}
+        mode = self.mode if mode is None else mode
+        started = self._started_listener
+        if self._lock.locked() or not started or mode != self.mode:
+            return None
+        proc, started_mode, started_port = started
+        if proc is not self.process or proc.returncode is not None or mode != started_mode:
+            return None
+        # A caller cannot override the bound port. Tolerate legacy callers
+        # only if their explicit port matches the one announced by the child.
+        if port is not None and (type(port) is not int or port != started_port):
+            return None
+        address = await asyncio.to_thread(_verified_host, proc.pid, mode, started_port)
+        if (address is None or self._lock.locked() or self._started_listener is not started
+                or self.process is not proc or proc.returncode is not None or self.mode != mode):
+            return None
+        host = str(address)
+        details = {"mode": mode, "host": host, "port": started_port}
+        if mode == "web":
+            authority = f"[{host}]" if address.version == 6 else host
+            details["url"] = f"https://{authority}:{started_port}"
+        return details
 
 
 class Plugin:

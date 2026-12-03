@@ -2,7 +2,7 @@
 
 **Use your phone as a microphone, with controls right in Game Mode.** Decky Mobile Mic brings [MicYou](https://github.com/MicYou-Dev/MicYou) to Decky Loader. Connect with the MicYou app over Wi-Fi, or scan a QR code to use your phone’s browser instead.
 
-> **Experimental alpha.** Built for SteamOS and Bazzite; see [Compatibility](#compatibility) for what’s been tested.
+> **Experimental alpha.**
 
 ## What you can do
 
@@ -11,6 +11,8 @@
 - Let Decky prepare MicYou automatically on first use. No terminal or separate MicYou download on the gaming device.
 
 ## Install
+
+Requires x86-64 Linux, Decky Loader, and glibc 2.43 or newer.
 
 1. In [GitHub Releases](https://github.com/Cobesz/decky-mobile-mic/releases), download `decky-mobile-mic-v0.1.0-alpha.2.zip` under **Assets**. Don’t use GitHub’s **Source code (zip)**.
 2. In [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader), enable **Developer Mode**, then choose **Settings → Developer → Install Plugin from ZIP File**. Select the ZIP without extracting it.
@@ -29,15 +31,6 @@ Put both devices on the same trusted local network. In Decky Mobile Mic, choose 
 
 Select the MicYou virtual microphone in the receiving app if it appears, then use that app’s input test. A connection indicator alone doesn’t confirm that audio is reaching the app. Select **Stop** in Decky when you’re done. See the [user guide](USER-GUIDE.md) for troubleshooting.
 
-## Compatibility
-
-| Platform | What’s been tested |
-| --- | --- |
-| Bazzite | An earlier build installed and appeared in Decky on physical hardware. During development, an Android phone connected in both modes, and the maintainer heard Web-mode audio in Discord’s mic test. |
-| SteamOS | Physical testing is pending. |
-
-For this alpha, automatic setup was exercised on Linux in a container, not on a handheld. Installation and audio with this ZIP are still unverified on physical hardware. Audible audio in native Wi-Fi mode and in-game voice chat haven’t been confirmed. This alpha targets x86-64 Linux with Decky Loader and requires glibc 2.43 or newer.
-
 ## Privacy and network safety
 
 Decky Mobile Mic doesn’t record audio. Connection history is off unless you opt in for that session. Saved history stays on the device and can include local IP addresses, aliases and timestamps; you can clear it in Decky.
@@ -46,11 +39,13 @@ Use both modes only on a trusted local network and never port-forward the servic
 
 ## About this project
 
-I built this as a personal project to make MicYou easier to use from Game Mode. AI tools helped substantially with implementation, research, tests, documentation and review. Separate AI agents reviewed changes; that’s not a human security audit. I set the direction, make the release decisions and am responsible for what ships. Automated tests and hands-on hardware checks cover different things, and the compatibility table reflects that.
+Decky Mobile Mic is a personal open-source project built with substantial AI assistance using [OpenCode](https://opencode.ai/). AI helps with implementation, testing, documentation, and code review. I set the direction and make the release decisions as the maintainer.
+
+Alongside automated tests, I use two dedicated machines for development and hands-on testing: a Steam Machine and a desktop PC running Bazzite. Feedback and contributions are welcome.
 
 ## Contributing
 
-Tried it on your setup? Feedback and bug reports are welcome in [GitHub Issues](https://github.com/Cobesz/decky-mobile-mic/issues). Include your OS, Decky version, and connection mode, but leave out local addresses, QR codes and connection history. For patches, see [Contributing](https://github.com/Cobesz/decky-mobile-mic/blob/main/CONTRIBUTING.md). For vulnerabilities, see [Security](https://github.com/Cobesz/decky-mobile-mic/blob/main/SECURITY.md).
+Tried it on your setup? Feedback and bug reports are welcome in [GitHub Issues](https://github.com/Cobesz/decky-mobile-mic/issues). Include your OS, Decky version, and connection mode, but leave out local addresses, QR codes and connection history. For patches, see [Contributing](CONTRIBUTING.md). For vulnerabilities, see [Security](SECURITY.md).
 
 ## Credits and license
 

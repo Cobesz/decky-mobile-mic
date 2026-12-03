@@ -22,7 +22,7 @@ WRAPPER = (
     'main.py', 'plugin/main.py', 'plugin/dependency.py', 'plugin.json', 'package.json',
     'upstream/artifact-lock.json', 'src/index.tsx', 'pnpm-lock.yaml', 'rollup.config.js',
     'tsconfig.json', 'scripts/package-plugin.py', 'LICENSE', 'THIRD_PARTY_NOTICES.md',
-    'README.md', 'USER-GUIDE.md', 'docs/ALPHA.md', 'docs/RELEASING.md',
+    'README.md', 'USER-GUIDE.md', 'CONTRIBUTING.md', 'SECURITY.md', 'docs/ALPHA.md', 'docs/RELEASING.md',
     *(f'licenses/{notice}' for notice in NOTICES),
 )
 UPSTREAM_LICENSE = 'licenses/micyou-v2.2.3.txt'

@@ -68,7 +68,8 @@ class PluginPackageTest(unittest.TestCase):
         self.assertFalse(meta['native_binaries_included'])
         for required in ('main.py', 'plugin/main.py', 'plugin/dependency.py', 'plugin.json', 'LICENSE',
                          'upstream/artifact-lock.json', 'src/index.tsx', 'tsconfig.json', 'rollup.config.js',
-                         'pnpm-lock.yaml', 'docs/ALPHA.md', 'THIRD_PARTY_NOTICES.md'):
+                         'pnpm-lock.yaml', 'docs/ALPHA.md', 'THIRD_PARTY_NOTICES.md',
+                         'CONTRIBUTING.md', 'SECURITY.md'):
             self.assertIn(required, files)
         with self.assertRaisesRegex(ValueError, 'already exists'):
             package.write_plugin(self.zip, self.files, self.meta)

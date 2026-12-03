@@ -4,18 +4,18 @@ body:
   - type: markdown
     attributes:
       value: |
-        Search existing issues first. This plugin controls the existing MicYou CLI; it is not a new audio engine, mobile app, or connection protocol.
+        Search existing issues first. This plugin controls MicYou from Decky. Changes to the audio engine, phone app or connection protocols belong in MicYou.
   - type: textarea
     id: problem
     attributes:
       label: What are you trying to do?
-      description: Describe the problem or workflow and any workaround you use today.
+      description: Describe what gets in your way and any workaround you use.
     validations:
       required: true
   - type: textarea
     id: improvement
     attributes:
       label: What would improve it?
-      description: Describe the behavior you want and whether it applies to Wi-Fi, Web, or both.
+      description: Describe what you’d like to happen. If it matters, say whether you use the MicYou app or a browser.
     validations:
       required: true

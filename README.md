@@ -1,82 +1,59 @@
 # Decky Mobile Mic
 
-**A small Decky control panel for MicYou’s existing phone-microphone server.** Start and stop the existing MicYou CLI from SteamOS/Bazzite Game Mode, choose a native Wi-Fi or mobile-browser connection, and see server and client status separately.
+**Use your phone as a microphone, with controls right in Game Mode.** Decky Mobile Mic brings [MicYou](https://github.com/MicYou-Dev/MicYou) to Decky Loader. Connect with the MicYou app over Wi-Fi, or scan a QR code to use your phone’s browser instead.
 
-> **Project status:** experimental alpha. This is an independent community project, not an official MicYou, Decky Loader, or Valve release, and it is not in the Decky Store.
+> **Experimental alpha.** Built for SteamOS and Bazzite; see [Compatibility](#compatibility) for what’s been tested.
 
-## What it does
+## What you can do
 
-Decky Mobile Mic is a thin wrapper around the pinned MicYou Linux CLI. It reuses MicYou’s existing connection modes rather than implementing a second audio engine or phone protocol.
+- Start and stop MicYou from the Decky menu and see when a phone connects.
+- Connect with the MicYou app over Wi-Fi or use Web mode without installing a phone app.
+- Let Decky prepare MicYou automatically on first use. No terminal or separate MicYou download on the gaming device.
 
-| Mode | Phone side | What Decky provides |
-|---|---|---|
-| **Wi-Fi** | Connect with the existing MicYou mobile app on the same trusted LAN | Host address/port, native-client status, and locally remembered client history |
-| **Web** | Open the HTTPS address in a mobile browser; the QR code opens this browser client | Web URL/QR and an aggregate browser-client count |
+## Install
 
-```text
-MicYou mobile app ── native Wi-Fi ──┐
-                                    ├── existing MicYou CLI on SteamOS/Bazzite
-Mobile browser ───── Web/HTTPS ─────┘
-                                           ▲
-                                  Decky Mobile Mic controls
-```
+1. In [GitHub Releases](https://github.com/Cobesz/decky-mobile-mic/releases), download `decky-mobile-mic-v0.1.0-alpha.2.zip` under **Assets**. Don’t use GitHub’s **Source code (zip)**.
+2. In [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader), enable **Developer Mode**, then choose **Settings → Developer → Install Plugin from ZIP File**. Select the ZIP without extracting it.
+3. Open **Decky Mobile Mic** while online. The plugin downloads and verifies the required MicYou files automatically. Wait until it’s ready before starting the microphone server.
 
-Native history uses a best-effort platform/IP label, not a permanent device identity. Web history is aggregate-only; it does not identify individual browser devices.
+Already have the plugin? See [updating and removing the plugin](USER-GUIDE.md) before installing another ZIP.
 
-## What it does not do
+## Connect your phone
 
-- It does not add a separate audio engine, mobile app, or transport protocol.
-- It does not record or store audio.
-- It does not provide live mute, gain, or level-meter controls.
-- A running server or connected-client indicator does **not** by itself prove audible audio.
-- The Web QR opens a browser page; it does not configure or pair the native MicYou app.
+Put both devices on the same trusted local network. In Decky Mobile Mic, choose a mode and select **Start**:
 
-## Compatibility and verification
+| Mode | On your phone |
+| --- | --- |
+| **MicYou app / Wi-Fi** | Open the MicYou app and connect using the address and port shown in Decky. |
+| **Phone browser / Web** | Scan the QR code or open the shown HTTPS address in your mobile browser. Allow microphone access if prompted. |
 
-The alpha requires an x86-64 Linux host with Decky Loader and internet access for initial MicYou setup. The pinned MicYou CLI references `GLIBC_2.43`; the library ABI available to the Decky child process must satisfy it. **The automatic setup and exact AppImage-derived runtime are not yet verified on SteamOS or Bazzite.** A standalone MicYou desktop app working on a host does not verify this setup.
+Select the MicYou virtual microphone in the receiving app if it appears, then use that app’s input test. A connection indicator alone doesn’t confirm that audio is reaching the app. Select **Stop** in Decky when you’re done. See the [user guide](USER-GUIDE.md) for troubleshooting.
 
-An earlier, different build was installed on Bazzite 44.20260919.0 / Decky Loader 3.3.0, and a prior manual session reported Android native Wi-Fi status and audible Web-mode audio in Discord Mic Test. Those observations do not verify this alpha's installation, compatibility or audio. The underlying device evidence is not included in this repository.
+## Compatibility
 
-**Not verified:** iPad routes, external microphones/headsets, audible capture through native Wi-Fi, and game-specific voice chat.
+| Platform | What’s been tested |
+| --- | --- |
+| Bazzite | An earlier build installed and appeared in Decky on physical hardware. During development, an Android phone connected in both modes, and the maintainer heard Web-mode audio in Discord’s mic test. |
+| SteamOS | Physical testing is pending. |
 
-## Install and use
-
-The alpha ZIP is a Decky installation package. It does not contain MicYou. On first setup, the plugin obtains the pinned official MicYou Linux AppImage directly from MicYou, checks it against its artifact lock and prepares the dependency locally. You do not need a terminal or a separate MicYou download on the Deck.
-
-To install the alpha:
-
-1. Get the approved alpha plugin ZIP and check it against the separately published SHA-256. GitHub's automatically generated source ZIP is not installable.
-2. With Decky Loader installed, enable Developer Mode and choose **Install Plugin from ZIP File**. Select the alpha ZIP as downloaded.
-3. Open **Decky Mobile Mic** while online. Once MicYou is ready, select **MicYou app / Wi-Fi** or **Phone browser / Web** and start the server only when needed; stop it when finished.
-
-The ZIP root and Decky settings directory intentionally remain `micyou-decky`. For a local ZIP upgrade, back up those settings privately and uninstall the current plugin in Decky before installing the replacement. See the [user guide](USER-GUIDE.md#troubleshooting-and-rollback).
+For this alpha, automatic setup was exercised on Linux in a container, not on a handheld. Installation and audio with this ZIP are still unverified on physical hardware. Audible audio in native Wi-Fi mode and in-game voice chat haven’t been confirmed. This alpha targets x86-64 Linux with Decky Loader and requires glibc 2.43 or newer.
 
 ## Privacy and network safety
 
-- The wrapper does not record audio. New history is saved only when you opt in for that server session. It stays in Decky settings and may contain LAN addresses, aliases and timestamps. Clear it when no longer needed and do not share the history file in bug reports.
-- The native Wi-Fi mode uses MicYou’s upstream LAN service; this wrapper adds no authentication or encryption. Use it only on a trusted local network. Do not expose or port-forward it to the internet.
-- Web mode uses MicYou’s HTTPS server. Certificate trust and microphone permission are handled by the mobile browser and device.
-- The user controls when the server starts; this README’s verification did not start it or change audio routing.
+Decky Mobile Mic doesn’t record audio. Connection history is off unless you opt in for that session. Saved history stays on the device and can include local IP addresses, aliases and timestamps; you can clear it in Decky.
 
-## Development
+Use both modes only on a trusted local network and never port-forward the service to the internet. Native Wi-Fi traffic is unencrypted, and neither mode verifies who is connecting. Web mode uses HTTPS; only open the address shown on your own device, and don’t bypass browser certificate warnings or trust an unexpected certificate.
 
-The UI is built with pnpm/Rollup and TypeScript. `upstream/artifact-lock.json` records the separately fetched AppImage and the expected MicYou files. See the [alpha guide](docs/ALPHA.md) for the developer packaging and frontend relinking routes.
+## About this project
 
-```sh
-pnpm install --frozen-lockfile --ignore-scripts
-pnpm build
-pnpm exec tsc --noEmit
-bash scripts/ci-run-python-tests.sh
-```
+I built this as a personal project to make MicYou easier to use from Game Mode. AI tools helped substantially with implementation, research, tests, documentation and review. Separate AI agents reviewed changes; that’s not a human security audit. I set the direction, make the release decisions and am responsible for what ships. Automated tests and hands-on hardware checks cover different things, and the compatibility table reflects that.
 
-The local suite uses fixtures. The real-input packaging check validates the ZIP separately, without running MicYou. Neither check verifies Decky installation or audio on a device. See [Contributing](CONTRIBUTING.md) for tooling and checks, and [Security](SECURITY.md) for private reporting guidance.
+## Contributing
 
-## Upstream and licensing
+Tried it on your setup? Feedback and bug reports are welcome in [GitHub Issues](https://github.com/Cobesz/decky-mobile-mic/issues). Include your OS, Decky version, and connection mode, but leave out local addresses, QR codes and connection history. For patches, see [Contributing](https://github.com/Cobesz/decky-mobile-mic/blob/main/CONTRIBUTING.md). For vulnerabilities, see [Security](https://github.com/Cobesz/decky-mobile-mic/blob/main/SECURITY.md).
 
-The separately fetched dependency is pinned to [MicYou](https://github.com/MicYou-Dev/MicYou) `v2.2.3` at commit `4bd5d9f31baf4eba2c66fcfc8036304069dcf1de`. `SOURCE.json` records wrapper and dependency provenance. The ZIP includes applicable wrapper/frontend notices, build inputs, the pinned Decky API source, and MicYou's upstream license text for reference; it does not redistribute the upstream binary or its resources.
+## Credits and license
 
-The original Decky Mobile Mic wrapper is licensed under the [MIT License](LICENSE), copyright Cobesz. Third-party components retain their own licenses. See [Third-party notices](THIRD_PARTY_NOTICES.md) for the separate obligations of the template, compiled frontend and native MicYou payload.
+Thanks to the [MicYou team](https://github.com/MicYou-Dev/MicYou) for the phone clients, microphone streaming and audio integration this plugin relies on, and to [SteamDeckHomebrew](https://github.com/SteamDeckHomebrew) for Decky Loader and its plugin template. This is an independent project, not an official MicYou, Decky Loader or Valve product.
 
-## Public-release status
-
-Source publication, a redistributable ZIP and a store listing are separate approvals. See [release guidance](docs/RELEASING.md) for the checks required before any release.
+The original Decky Mobile Mic wrapper is [MIT-licensed](LICENSE). Dependencies and other third-party work retain their own licenses; see [Third-party notices](THIRD_PARTY_NOTICES.md).

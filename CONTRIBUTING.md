@@ -1,22 +1,22 @@
 # Contributing to Decky Mobile Mic
 
-Search existing issues before opening a new one. Use the issue forms for bugs and feature requests, and see [SECURITY.md](SECURITY.md) for suspected vulnerabilities. Keep discussions respectful and focused on the work.
+Search existing issues before opening a bug or feature request. Report suspected vulnerabilities privately using the [security policy](SECURITY.md), not the bug form.
 
-Keep pull requests small and focused. Open an issue before starting a substantial change, especially one that changes network exposure, audio routing, or the bundled MicYou CLI. This plugin wraps the existing MicYou server; it does not implement a separate audio engine, mobile app, or connection protocol.
+Keep pull requests focused. If you want to change how the plugin exposes the server, routes audio, or sets up MicYou, discuss it with maintainers first. The plugin controls MicYou’s existing server; the audio engine, mobile app and protocols belong upstream.
 
 ## Local checks
 
-From a clean checkout with Git and Bash, use the CI versions: Node.js `24.23.0`, pnpm `10.34.9` and Python `3.13.18`.
+Use the same versions as CI: Node.js `24.23.0`, pnpm `10.34.9` and Python `3.13.18`. From a clean checkout with Git and Bash, run:
 
 ```sh
 pnpm install --frozen-lockfile --ignore-scripts
-pnpm build
 pnpm exec tsc --noEmit
+pnpm build
 bash scripts/ci-run-python-tests.sh
 ```
 
-These checks use synthetic package inputs and controlled child processes. They do not require a Steam Deck, a phone or the upstream AppImage. For an exact packaging integration check, first build the frontend. On Ubuntu 24.04 with `curl`, Git and `squashfs-tools` (`1:4.6.1-1build1` in CI), run `python3 scripts/ci-check-exact-package.py`. It needs internet access to obtain the pinned inputs in [the artifact lock](upstream/artifact-lock.json), then builds and checks the ZIP twice without running MicYou. Do not commit extracted binaries or other build outputs.
+These checks don’t need a phone, Steam Deck or the upstream AppImage. To build the installable ZIP, see the [release instructions](docs/RELEASING.md#build-the-zip). Don’t commit generated build files or extracted binaries.
 
-In your pull request, list the checks you ran and what you did not test. For a device test, include the OS, Decky Loader version, plugin build, and connection mode. Report server startup, client connection, and audible audio separately; one does not prove the others.
+In your pull request, say what you tested and what you didn’t. If you tested on a device, give the OS, Decky Loader version, plugin build and connection mode. Say separately whether the server started, the phone connected and the receiving app heard audio.
 
-Keep credentials, audio recordings, device names, network addresses, and unredacted logs or QR codes out of issues, pull requests, and commits.
+Remove credentials, device names, network addresses and QR codes from anything you share. Don’t attach audio recordings or client history.

@@ -184,11 +184,11 @@ test('details failure removes the address, status failure removes live presence,
   await h.refresh();
   assert.equal(h.state.error, null);
   assert.equal(historyPresence(row, h.state.status), 'Online');
-  assert.equal(clientStatus(h.state.status, false).label, '1 browser client connected');
+  assert.equal(clientStatus(h.state.status, false).label, 'Connected');
   const unknown = { ...h.state.status, connection: { ...h.state.status.connection, state: 'unknown' } };
   assert.equal(historyPresence(row, unknown), 'Unknown');
-  assert.equal(clientStatus(unknown, false).label, 'Connection unknown');
-  assert.equal(clientStatus({ ...unknown, connection: { ...unknown.connection, state: 'connected', count: null } }, false).label, 'Connection unknown');
+  assert.equal(clientStatus(unknown, false).label, 'Connection error');
+  assert.equal(clientStatus({ ...unknown, connection: { ...unknown.connection, state: 'connected', count: null } }, false).label, 'Connection error');
 });
 
 test('a valid null endpoint clears a previously verified address without alleging an RPC error', async () => {
@@ -233,16 +233,16 @@ for (const mode of ['wifi', 'web']) {
     const disconnected = { ...status(mode), connection: { ...status(mode).connection, state: 'disconnected' } };
     let server = status(mode);
     const h = harness({ getStatus: async () => server });
-    assert.deepEqual(indicator(null), ['#ff9b94', '●Client: Connection unknown']);
-    const positive = mode === 'wifi' ? 'MicYou app connected' : '2 browser clients connected';
+    assert.deepEqual(indicator(null), ['#ff9b94', '●Connection error']);
+    const positive = 'Connected';
     for (const [next, color, label] of [
-      [status(mode), '#ffca73', 'Waiting for MicYou connection'], [connected, '#80d89a', positive],
-      [disconnected, '#aeb6bf', mode === 'wifi' ? 'No client connected' : 'No browser clients connected'],
-      [connected, '#80d89a', positive], [status(), '#aeb6bf', 'No client connected'],
+      [status(mode), '#ffca73', 'Waiting for connection'], [connected, '#80d89a', positive],
+      [disconnected, '#aeb6bf', 'Disconnected'],
+      [connected, '#80d89a', positive], [status(), '#aeb6bf', 'Disconnected'],
     ]) {
       server = next;
       await h.refreshServer();
-      assert.deepEqual(indicator(h.state.status), [color, `●Client: ${label}`]);
+      assert.deepEqual(indicator(h.state.status), [color, `●${label}`]);
     }
   });
 }
@@ -251,11 +251,11 @@ test('invalid live telemetry, stop in flight, errors, and a fresh mount do not s
   const connected = status('web', 1);
   for (const count of [0, -1, null, NaN, 0.1, '1']) {
     const stale = { ...connected, connection: { ...connected.connection, count } };
-    assert.deepEqual(indicator(stale), ['#ff9b94', '●Client: Connection unknown']);
+    assert.deepEqual(indicator(stale), ['#ff9b94', '●Connection error']);
   }
-  assert.deepEqual(indicator({ ...connected, mode: 'wifi' }), ['#ff9b94', '●Client: Connection unknown']);
-  assert.deepEqual(indicator(connected, true), ['#ffca73', '●Client: Stopping server…']);
-  assert.deepEqual(indicator({ ...status(), status: 'error' }), ['#ff9b94', '●Client: Server error — see Diagnostics']);
+  assert.deepEqual(indicator({ ...connected, mode: 'wifi' }), ['#ff9b94', '●Connection error']);
+  assert.deepEqual(indicator(connected, true), ['#ffca73', '●Stopping server…']);
+  assert.deepEqual(indicator({ ...status(), status: 'error' }), ['#ff9b94', '●Connection error']);
   const { Content, ClientIndicator: FirstRow, Diagnostics: Details } = loadFrontend(undefined, {
     useState: initial => [initial, assert.fail], useRef: initial => ({ current: initial }), useEffect: () => {},
   });
@@ -317,7 +317,7 @@ test('expired status and address reads clear stale data without piling up RPCs o
     getDetails: () => ++addresses === 2 ? lateAddress.promise : Promise.resolve(address('web')),
   }, 10);
   await h.refresh();
-  assert.deepEqual(indicator(h.state.status), ['#80d89a', '●Client: 1 browser client connected']);
+  assert.deepEqual(indicator(h.state.status), ['#80d89a', '●Connected']);
   const maintenance = h.refreshMaintenance();
   await new Promise(resolve => setTimeout(resolve, 20));
   await h.refreshMaintenance();
@@ -332,13 +332,13 @@ test('expired status and address reads clear stale data without piling up RPCs o
   await new Promise(resolve => setTimeout(resolve, 20));
   await h.refreshServer();
   assert.equal(statuses, 2);
-  assert.deepEqual(indicator(h.state.status), ['#ff9b94', '●Client: Connection unknown']);
+  assert.deepEqual(indicator(h.state.status), ['#ff9b94', '●Connection error']);
   assert.equal(h.state.details, null);
   lateStatus.resolve(connected);
   await statusPoll;
   assert.equal(h.state.status, null);
   await h.refreshServer();
-  assert.deepEqual(indicator(h.state.status), ['#80d89a', '●Client: 1 browser client connected']);
+  assert.deepEqual(indicator(h.state.status), ['#80d89a', '●Connected']);
   assert.deepEqual(h.state.details, address('web'));
 });
 
@@ -394,9 +394,9 @@ test('Web fails closed on absent, ambiguous, IPv6 or inconsistent data; Wi-Fi ke
     assert.match(JSON.stringify(tree), /No verified IPv4 address is available/);
     assert.doesNotMatch(JSON.stringify(tree), /192\.0\.2\.|fd00::7|wlan0/);
   }
-  const manual = render('wifi', address('wifi', wifi));
+  const manual = render('wifi', address('wifi', wifi, ipv6));
   assert.match(JSON.stringify(manual), /discovery.*Manual host: .*192\.0\.2\.4.*Port: .*8443/);
-  for (const details of [null, address('wifi', ipv6), address('wifi', wifi, ipv6)]) {
+  for (const details of [null, address('wifi', ipv6), address('wifi', wifi, endpoint('192.0.2.5'))]) {
     const tree = render('wifi', details);
     assert.deepEqual(nodes(tree, 'qr'), []);
     assert.match(JSON.stringify(tree), /use discovery/);

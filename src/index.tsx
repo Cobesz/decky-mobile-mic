@@ -179,31 +179,29 @@ const clientColors = { disconnected: "#aeb6bf", waiting: "#ffca73", connected: "
 const hasWebClients = (count: number | null) => count !== null && Number.isSafeInteger(count) && count > 0;
 function clientStatus(status: Status | null, busy: boolean) {
   if (busy) return { state: "waiting", label: status?.status === "running" ? "Stopping server…" : "Starting server…" } as const;
-  if (status?.status === "error") return { state: "unknown", label: "Server error — see Diagnostics" } as const;
-  if (status?.status === "stopped") return { state: "disconnected", label: "No client connected" } as const;
+  if (status?.status === "stopped") return { state: "disconnected", label: "Disconnected" } as const;
   if (status?.status === "running" && (status.mode === "wifi" || status.mode === "web")) {
     const connection = status.connection;
-    if (connection?.state === "waiting") return { state: "waiting", label: "Waiting for MicYou connection" } as const;
-    if (connection?.state === "disconnected") return { state: "disconnected", label:
-      status.mode === "web" ? "No browser clients connected" : "No client connected" } as const;
+    if (connection?.state === "waiting") return { state: "waiting", label: "Waiting for connection" } as const;
+    if (connection?.state === "disconnected") return { state: "disconnected", label: "Disconnected" } as const;
     if (connection?.state === "connected") {
-      if (status.mode === "wifi" && connection.client_type === "native") return { state: "connected", label: "MicYou app connected" } as const;
-      if (status.mode === "web" && connection.client_type === "web" && hasWebClients(connection.count)) return {
-        state: "connected", label: connection.count === 1 ? "1 browser client connected" : `${connection.count} browser clients connected`,
-      } as const;
+      if ((status.mode === "wifi" && connection.client_type === "native") ||
+          (status.mode === "web" && connection.client_type === "web" && hasWebClients(connection.count))) {
+        return { state: "connected", label: "Connected" } as const;
+      }
     }
   }
-  return { state: "unknown", label: "Connection unknown" } as const;
+  return { state: "unknown", label: "Connection error" } as const;
 }
 
 const rowText = { padding: "8px 12px", overflowWrap: "anywhere" } as const;
 
-function ClientIndicator({ status, busy }: { status: Status | null; busy: boolean }) {
-  const { state, label } = clientStatus(status, busy);
+function ClientIndicator({ status, busy, checking = false }: { status: Status | null; busy: boolean; checking?: boolean }) {
+  const { state, label } = checking ? { state: "disconnected" as const, label: "Checking connection…" } : clientStatus(status, busy);
   return <PanelSectionRow><div style={rowText}>
     <div role="status" aria-atomic="true" style={{ display: "flex", alignItems: "baseline", gap: "8px", fontWeight: "bold", fontSize: "16px" }}>
       <span aria-hidden="true" style={{ color: clientColors[state], flexShrink: 0 }}>●</span>
-      <span>Client: {label}</span>
+      <span>{label}</span>
     </div>
     <div style={{ marginTop: "4px" }}>Connected does not mean audio is audible.</div>
   </div></PanelSectionRow>;
@@ -226,17 +224,18 @@ function isIPv4Endpoint({ host, port }: Endpoint) {
 
 function ConnectionAddresses({ mode, details }: { mode: Mode; details: Details | null }) {
   if (mode === "wifi") {
-    const endpoint = details?.mode === "wifi" && details.endpoints.length === 1 ? details.endpoints[0] : null;
+    const ipv4 = details?.mode === "wifi" ? details.endpoints.filter(isIPv4Endpoint) : [];
+    const endpoint = ipv4.length === 1 ? ipv4[0] : null;
     return <PanelSectionRow><div style={rowText}>
       <b>MicYou app / Wi-Fi</b><br />Open MicYou on your phone and use discovery on the same local network.
-      {endpoint && isIPv4Endpoint(endpoint) && <div>Manual host: {endpoint.host}<br />Port: {endpoint.port}</div>}
+      {endpoint && <div>Manual host: {endpoint.host}<br />Port: {endpoint.port}</div>}
     </div></PanelSectionRow>;
   }
 
   const endpoint = details?.mode === "web" && details.endpoints.length === 1 ? details.endpoints[0] : null;
   if (!endpoint || !isIPv4Endpoint(endpoint) || endpoint.url !== `https://${endpoint.host}:${endpoint.port}`) {
     return <PanelSectionRow><div style={rowText}>
-      <b>Phone browser / Web</b><br />No verified IPv4 address is available for a QR code. Check that the Deck and phone are on the same local network with IPv4, or use MicYou app / Wi-Fi.
+      <b>Phone browser / Web</b><br /><span role="status">No verified IPv4 address is available for a QR code. Check that the Deck and phone are on the same local network with IPv4, or use MicYou app / Wi-Fi.</span>
     </div></PanelSectionRow>;
   }
   const { url } = endpoint;
@@ -313,8 +312,11 @@ function Content() {
     void action(() => startServer(mode, saveHistory));
   };
   const connection = status?.connection;
+  const serverAction = <PanelSectionRow><ButtonItem layout="below" disabled={!status || busy || (!running && (!dependencyReady || mode === null || !trustedNetwork))} onClick={toggleServer}>{busy ? "Please wait…" : running ? "Stop server" : !status ? "Server status unavailable" : !dependencyReady ? "MicYou setup required" : mode === null ? "Select a connection mode" : `Start ${mode === "wifi" ? "Wi-Fi" : "Web"}`}</ButtonItem></PanelSectionRow>;
   return <PanelSection title="Decky Mobile Mic">
-    <ClientIndicator status={status} busy={busy} />
+    <ClientIndicator status={status} busy={busy} checking={!status && !error} />
+    {running && serverAction}
+    {running && !busy && status.mode && <ConnectionAddresses mode={status.mode} details={details} />}
     <PanelSectionRow><div role="status" style={{ padding: "8px 12px" }}>{retrying ? "Requesting MicYou setup…" : dependency ? dependencyLabels[dependency.phase] : "Checking MicYou setup…"}</div></PanelSectionRow>
     {(dependencyError || dependency?.error) && <PanelSectionRow><div role="alert" style={{ color: "#ffb4ab", padding: "8px 12px", overflowWrap: "anywhere" }}>{dependencyError || dependency?.error}</div></PanelSectionRow>}
     {!running && dependency?.phase === "error" && dependency.retryable && <PanelSectionRow><ButtonItem layout="below" disabled={!status || busy || retrying} onClick={() => void controller.current?.retrySetup()}>Retry MicYou setup</ButtonItem></PanelSectionRow>}
@@ -326,8 +328,7 @@ function Content() {
     </div></PanelSectionRow>
     {!running && mode !== null && <PanelSectionRow><ToggleField label="I am on a trusted network" checked={trustedNetwork} disabled={busy} onChange={setTrustedNetwork} /></PanelSectionRow>}
     {!running && mode !== null && status?.history_persistence_available && <PanelSectionRow><ToggleField label="Save client history for this session" description="Off by default. Keeps up to 128 most recently seen entries on this device, including connection times and app platform and IP address." checked={rememberClients} disabled={busy} onChange={setRememberClients} /></PanelSectionRow>}
-    <PanelSectionRow><ButtonItem layout="below" disabled={!status || busy || (!running && (!dependencyReady || mode === null || !trustedNetwork))} onClick={toggleServer}>{busy ? "Please wait…" : running ? "Stop server" : !status ? "Server status unavailable" : !dependencyReady ? "MicYou setup required" : mode === null ? "Select a connection mode" : `Start ${mode === "wifi" ? "Wi-Fi" : "Web"}`}</ButtonItem></PanelSectionRow>
-    {running && !busy && status.mode && <ConnectionAddresses mode={status.mode} details={details} />}
+    {!running && serverAction}
     <Diagnostics status={status} busy={busy} error={error} expanded={diagnostics} toggle={() => setDiagnostics(open => !open)} />
     {status && !status.history_persistence_available && <PanelSectionRow><div role="alert" style={{ color: "#ffb4ab", padding: "8px 12px", overflowWrap: "anywhere" }}>{status.history_warning || "Client history storage is unavailable; history changes will not persist."}</div></PanelSectionRow>}
     <PanelSectionRow><div style={{ padding: "8px 12px" }}><b>Client history</b>

@@ -30,7 +30,7 @@ The audit’s F-05 summary mentioned Fedora 45 as if it were the first supported
 - The exact official v2.2.3 AppImage, its extracted CLI and its five allowlisted output files were hash-checked against `upstream/artifact-lock.json`.
 - The CLI ran in non-root, network-disabled Linux x86-64 containers. A glibc 2.39 container reported the missing `GLIBC_2.43` symbol; glibc 2.44 containers loaded it. A container run proves ELF loading and the synthetic protocol, not SteamOS or Bazzite audio.
 - Isolated PipeWire/PulseAudio sessions verified source creation, the visible label, routing, stop, backend failure, guardian failure and cleanup. They had no `/dev/snd` and no physical audio device.
-- The exact release ZIP is installed and exercised by the tests and by the local smoke harness. No physical Steam Machine or Bazzite desktop has run alpha.7 at the time of writing.
+- The package tests verify the ZIP layout, per-file hashes and provenance. A manual local tag build exercised the same packager path; no automated test installs the ZIP into Decky. No physical Steam Machine or Bazzite desktop has run alpha.7 at the time of writing.
 
 ## Hardware evidence to record
 

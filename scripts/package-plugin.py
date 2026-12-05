@@ -204,7 +204,7 @@ def main():
     parser.add_argument('--source-commit', help='full reviewed wrapper commit SHA, at clean HEAD')
     parser.add_argument('--decky-api-source', type=Path, help='local Decky loader-api checkout at v1.1.3')
     parser.add_argument('--micyou-source', type=Path, help='local MicYou Git repo with v2.2.3 (license only)')
-    parser.add_argument('--release-tag', help='annotated release tag; recorded in SOURCE.json')
+    parser.add_argument('--release-tag', help='release tag; recorded in SOURCE.json')
     parser.add_argument('--relink-from', type=Path, help='trusted original wrapper ZIP to repack for local use')
     parser.add_argument('--relinked-dist', type=Path, help='rebuilt dist directory; required with --relink-from')
     parser.add_argument('--output', type=Path, required=True, help='new ZIP in an existing output directory')

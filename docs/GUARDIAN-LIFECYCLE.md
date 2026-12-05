@@ -19,12 +19,12 @@ There was a second, less obvious failure mode: the CLI’s stdout was a pipe own
 
 - `tests/test_server_guardian.py::test_guardian_sigkill_sends_sigint_for_graceful_cleanup` kills only the guardian and proves that the CLI receives `SIGINT` and completes its cleanup path.
 - `tests/test_server_guardian.py::test_guardian_sigkill_reaps_cli_and_helper_and_allows_restart` uses a CLI that ignores `SIGINT`, kills the guardian, and proves that the CLI and its listener are gone, that an unrelated process in another session survives, that status is an error, and that a new server can bind the same port.
-- The full Linux suite passed with 122 tests. The exact official v2.2.3 AppImage was also run through the real guardian in isolated PipeWire/PulseAudio: after `SIGKILL` of the guardian, the CLI printed `Stopping server...`, the virtual source and sink disappeared, the default source returned to the previous value and the port was closed.
+- The full Linux suite passed with 122 tests. In a separate manual check outside the repository, the exact official v2.2.3 AppImage was run through the real guardian in isolated PipeWire/PulseAudio: after `SIGKILL` of the guardian, the CLI printed `Stopping server...`, the virtual source and sink disappeared, the default source returned to the previous value and the port was closed. That manual check is not reproducible from CI and is not counted as an automated test.
 - The output-pipe change is covered by the backend-sigkill tests: the guardian now drains the duplicate pipe while the backend is gone, so MicYou’s shutdown output is not broken by the backend’s death.
 
 ## Limits
 
-- If the guardian dies during the narrow startup window before the CLI installs MicYou’s `SIGINT` handler, the kernel’s `SIGINT` uses the default action and the CLI exits without MicYou’s cleanup. The backend then kills the CLI session. A lingering `MicYouVirtualSink` object can remain until MicYou’s next setup, which removes a stale sink by name. No listener or helper process remains.
+- If the guardian dies during the narrow startup window before the backend has recorded the CLI PID, the backend cannot run session recovery. The kernel’s `SIGINT` is then the only cleanup path. In that pre-start window the observed startup sequence has not yet created the listener or `pw-loopback` helper; a virtual sink object may remain until MicYou’s next setup removes a stale sink by name. This is a reasoned limit, not a test guarantee.
 - A process outside the CLI’s session is never treated as ours. The recovery intentionally does not scan by executable name.
 - The recovery is not a substitute for normal **Stop**. It is only used when the guardian did not exit through the requested path.
 - Recovery of the original default input after a hard kill depends on MicYou’s `SIGINT` handler. If that handler did not run, the user may need to restore the input manually, as documented in the user guide.

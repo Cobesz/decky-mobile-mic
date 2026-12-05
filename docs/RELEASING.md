@@ -6,7 +6,7 @@ The release ZIP is built by CI from a reviewed tag. Do not upload a locally buil
 
 1. Update `package.json` and the release notes.
 2. Commit the reviewed changes and merge them to `main`.
-3. Create an annotated `v0.1.0-alpha.7` tag on the exact release commit and push the tag.
+3. Create the lightweight `v0.1.0-alpha.7` tag on the exact release commit and push the tag.
 4. The `CI` workflow checks that the tag equals `v` plus `package.json` and that the tag points at the checked-out commit.
 5. CI builds and verifies the ZIP, writes `SHA256SUMS` and `CI-PROVENANCE.json`, and uploads the ZIP with both files as the `decky-mobile-mic-v0.1.0-alpha.7` artifact.
 6. Download that CI artifact. Verify its `SHA256SUMS` and `CI-PROVENANCE.json`, and check that `SOURCE.json` contains the tag, wrapper commit and artifact lock.

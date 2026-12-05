@@ -896,7 +896,6 @@ class ServerSupervisor:
 
     async def _terminate(self):
         proc = self.process
-        unexpected = False
         if proc:
             self._stop_requested |= proc.returncode is None
             proc.stdin.close()
@@ -908,8 +907,12 @@ class ServerSupervisor:
                 raise RuntimeError("MicYou is still stopping; retry after cleanup.") from None
             if proc.returncode and not self._stop_requested:
                 self.error = self.error or f"MicYou CLI exited unexpectedly (code {proc.returncode})"
-                unexpected = True
         cli_pid, cli_start = self._cli_pid, self._cli_start
+        # Keep the reader alive while the reaper waits: MicYou's SIGINT
+        # cleanup may still be writing, and a full pipe would block it.
+        if cli_pid and cli_start:
+            if not await asyncio.to_thread(_reap_session, cli_pid, cli_start):
+                self.error = "MicYou did not stop completely after the guardian failed. Reload Decky before retrying."
         self.process = None
         self._cli_pid = None
         self._cli_start = None
@@ -930,9 +933,6 @@ class ServerSupervisor:
         self._output_reader = None
         if transport is not None:
             transport.close()
-        if unexpected and cli_pid and cli_start:
-            if not await asyncio.to_thread(_reap_session, cli_pid, cli_start):
-                self.error = "MicYou did not stop completely after the guardian failed. Reload Decky before retrying."
 
     async def _monitor_guardian(self, proc):
         code = await proc.wait()

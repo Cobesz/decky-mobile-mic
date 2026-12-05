@@ -99,8 +99,11 @@ def _watch(child, drain_fd):
         ready, _, _ = select.select(readers, [], [], delay)
         if drain_fd is not None and drain_fd in ready:
             try:
-                while os.read(drain_fd, 4096):
-                    pass
+                while True:
+                    chunk = os.read(drain_fd, 4096)
+                    if not chunk:
+                        drain_fd = None  # EOF must not stay select-ready.
+                        break
             except BlockingIOError:
                 pass
         if deadline is None and 0 in ready:  # The only legal byte was consumed before launching.

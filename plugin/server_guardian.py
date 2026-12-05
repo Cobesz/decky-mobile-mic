@@ -1,18 +1,57 @@
 """Linux lifetime guardian, executed by the system Python, not Decky's loader."""
 
+import contextlib
 import ctypes
 import fcntl
 import os
 import select
+import shlex
+import shutil
 import signal
 import stat
 import subprocess
 import sys
+import tempfile
 import time
+from pathlib import Path
 
 _GRACE = 3.0
 _POLL = 0.05
 _LOCK = ".micyou-server.lock"
+
+# These are the exact virtual-mic arguments in MicYou v2.2.3's pipewire.rs.
+# In particular, its optional speaker-monitor loopback must pass through unchanged.
+_CAPTURE = '--capture-props={"node.target": "MicYouVirtualSink", "media.class": "Stream/Input/Audio", "stream.capture.sink": true}'
+_PLAYBACK = '--playback-props={"node.name": "MicYouVirtualMic", "node.description": "MicYouVirtualMic", "media.class": "Audio/Source"}'
+_LABELED = _PLAYBACK.replace('"node.description": "MicYouVirtualMic"',
+                             '"node.description": "Decky Mobile Mic"')
+
+
+@contextlib.contextmanager
+def _audio_label_environment(runtime, env):
+    # Apply PipeWire's playback properties at creation, in this child tree only.
+    # Do not replace client.conf, apply a global rule, or look up/mutate a node.
+    path = env.get("PATH", os.defpath)
+    real = shutil.which("pw-loopback", path=path)
+    with contextlib.ExitStack() as stack:
+        try:
+            if (real and os.pathsep not in runtime and
+                    not os.statvfs(runtime).f_flag & getattr(os, "ST_NOEXEC", 0)):
+                directory = stack.enter_context(tempfile.TemporaryDirectory(prefix=".audio-label-", dir=runtime))
+                helper = Path(directory) / "pw-loopback"
+                quote = shlex.quote
+                helper.write_text(
+                    '#!/bin/sh\n'
+                    f'if [ "$#" -eq 2 ] && [ "$1" = {quote(_CAPTURE)} ] && [ "$2" = {quote(_PLAYBACK)} ]; then\n'
+                    f'    set -- "$1" {quote(_LABELED)}\n'
+                    'fi\n'
+                    f'exec {quote(os.path.abspath(real))} "$@"\n', encoding="utf-8",
+                )
+                helper.chmod(0o700)
+                env = {**env, "PATH": directory + os.pathsep + path}
+        except OSError:
+            pass  # The display label is optional; preserve upstream audio startup.
+        yield env
 
 
 def _take_lock(runtime, device, inode):
@@ -108,17 +147,18 @@ def _run(runtime, device, inode, command):
         libc = ctypes.CDLL(None, use_errno=True)
         if libc.prctl(36, 1, 0, 0, 0) != 0:  # Linux PR_SET_CHILD_SUBREAPER
             raise OSError(ctypes.get_errno(), "Cannot become MicYou child subreaper")
-        child = subprocess.Popen(command, start_new_session=True, stdin=subprocess.DEVNULL,
-                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        try:
+        with _audio_label_environment(runtime, os.environ) as env:
+            child = subprocess.Popen(command, start_new_session=True, stdin=subprocess.DEVNULL,
+                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
             try:
-                os.write(2, f"started {child.pid}\n".encode("ascii"))
-            except BrokenPipeError:
-                pass  # Backend exited during launch; _watch observes EOF.
-            _watch(child)
-        finally:
-            code = _cleanup(child)
-            child.stdout.close()
+                try:
+                    os.write(2, f"started {child.pid}\n".encode("ascii"))
+                except BrokenPipeError:
+                    pass  # Backend exited during launch; _watch observes EOF.
+                _watch(child)
+            finally:
+                code = _cleanup(child)
+                child.stdout.close()
         return code
     finally:
         os.close(lock)

@@ -23,6 +23,7 @@ else:
 _LOG = logging.getLogger(__name__)
 _LOCK_PATH = Path(__file__).resolve().parents[1] / "upstream" / "artifact-lock.json"
 _DEPENDENCY_DIR = "micyou-dependency"
+_WEB_FAKE_IP_RANGE = ipaddress.IPv4Network("198.18.0.0/15")
 
 
 class DependencyLifecycle:
@@ -203,7 +204,9 @@ def _interface_addresses():
     ip_tool = shutil.which("ip", path="/usr/bin:/usr/sbin:/bin:/sbin")
     if not ip_tool:
         return []
-    result = subprocess.run([ip_tool, "-j", "address", "show", "up", "scope", "global"],
+    # iproute2 can emit {} for each scope-filtered address.
+    # Read the complete inventory and apply address-scope filtering here.
+    result = subprocess.run([ip_tool, "-j", "address", "show", "up"],
                             capture_output=True, check=True, timeout=1, env={"LC_ALL": "C"})
     addresses = []
     for interface in json.loads(result.stdout):
@@ -211,12 +214,12 @@ def _interface_addresses():
         if "UP" not in flags or "LOWER_UP" not in flags or "DORMANT" in flags or "LOOPBACK" in flags:
             continue
         for item in interface.get("addr_info", []):
-            if item["scope"] != "global" or any(item.get(flag) for flag in ("tentative", "dadfailed", "deprecated")):
+            if item.get("scope") != "global" or any(item.get(flag) for flag in ("tentative", "dadfailed", "deprecated")):
                 continue
             address = ipaddress.ip_address(item["local"])
             if (not address.is_unspecified and not address.is_loopback and not address.is_link_local
                     and not address.is_multicast and not getattr(address, "scope_id", None)):
-                addresses.append((interface["ifindex"], address))
+                addresses.append((interface["ifname"], address))
     return addresses
 
 
@@ -227,37 +230,45 @@ def _process_start(proc_dir, guardian_pid):
     return fields[19] if int(fields[1]) == guardian_pid else None
 
 
-def _verified_host(pid, mode, port, proc_root=Path("/proc"), *, guardian_pid=None):
+def _verified_endpoints(pid, mode, port, proc_root=Path("/proc"), *, guardian_pid=None):
     proc_dir = proc_root / str(pid)
     try:
         started = _process_start(proc_dir, guardian_pid) if guardian_pid is not None else None
         if guardian_pid is not None and not started:
-            return None
+            return []
         interfaces = _interface_addresses()
         if not interfaces:
-            return None
+            return []
         tcp = _owned_binds(proc_dir, port, "tcp")
         udp = _owned_binds(proc_dir, port + 1, "udp") if mode == "wifi" else None
         if not tcp or (udp is not None and not udp):
-            return None
+            return []
 
         def covers(binds, address):
             # Never infer IPv4 coverage from an IPv6 wildcard: it can be v6-only.
             return address in binds or any(b.is_unspecified and b.version == address.version for b in binds)
 
-        candidates = {(index, addr) for index, addr in interfaces
-                      if covers(tcp, addr) and (udp is None or covers(udp, addr))}
-        if len({index for index, _ in candidates}) != 1:
-            return None
-        hosts = {addr for _, addr in candidates}
-        # Preserve the IPv4 UX on a single dual-stack interface, but do not
-        # choose between multiple addresses in the preferred family.
-        preferred = {addr for addr in hosts if addr.version == 4} or hosts
+        candidates = {}
+        for name, addr in interfaces:
+            # MicYou v2.2.3's Web origin check excludes this proxy fake-IP range
+            # and does not enumerate IPv4-mapped IPv6 as a LAN origin.
+            if mode == "web" and (addr in _WEB_FAKE_IP_RANGE or getattr(addr, "ipv4_mapped", None)):
+                continue
+            if covers(tcp, addr) and (udp is None or covers(udp, addr)):
+                candidates.setdefault(addr, set()).add(name)
         if guardian_pid is not None and _process_start(proc_dir, guardian_pid) != started:
-            return None
-        return preferred.pop() if len(preferred) == 1 else None
+            return []
+        endpoints = []
+        for address, names in sorted(candidates.items(), key=lambda item: (item[0].version, int(item[0]))):
+            host = str(address)
+            endpoint = {"host": host, "port": port, "interfaces": sorted(names)}
+            if mode == "web":
+                authority = f"[{host}]" if address.version == 6 else host
+                endpoint["url"] = f"https://{authority}:{port}"
+            endpoints.append(endpoint)
+        return endpoints
     except (OSError, ValueError, TypeError, IndexError, KeyError, subprocess.SubprocessError):
-        return None
+        return []
 
 
 class ServerSupervisor:
@@ -769,16 +780,11 @@ class ServerSupervisor:
         # only if their explicit port matches the one announced by the child.
         if port is not None and (type(port) is not int or port != started_port):
             return None
-        address = await asyncio.to_thread(_verified_host, cli_pid, mode, started_port, guardian_pid=proc.pid)
-        if (address is None or self._lock.locked() or self._started_listener is not started
+        endpoints = await asyncio.to_thread(_verified_endpoints, cli_pid, mode, started_port, guardian_pid=proc.pid)
+        if (not endpoints or self._lock.locked() or self._started_listener is not started
                 or self.process is not proc or proc.returncode is not None or self._cli_pid != cli_pid or self.mode != mode):
             return None
-        host = str(address)
-        details = {"mode": mode, "host": host, "port": started_port}
-        if mode == "web":
-            authority = f"[{host}]" if address.version == 6 else host
-            details["url"] = f"https://{authority}:{started_port}"
-        return details
+        return {"mode": mode, "endpoints": endpoints}
 
 
 class Plugin:

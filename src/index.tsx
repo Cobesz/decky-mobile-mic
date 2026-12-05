@@ -8,7 +8,10 @@ type Mode = "wifi" | "web";
 type Connection = { state: "waiting" | "connected" | "disconnected" | "unknown"; client_type: "native" | "web" | null; label: string | null; ip: string | null; count: number | null };
 type Status = { status: "stopped" | "running" | "error"; mode: Mode | null; error: string | null; connection: Connection; history_persistence_available: boolean; history_warning: string | null };
 
-type Details = { mode: Mode; host: string; port: number; url?: string };
+type Endpoint = { host: string; port: number; interfaces: string[] };
+type WebEndpoint = Endpoint & { url: string };
+type Details = { mode: "wifi"; endpoints: Endpoint[] } | { mode: "web"; endpoints: WebEndpoint[] };
+const endpointKey = ({ url, interfaces }: WebEndpoint) => JSON.stringify([url, interfaces]);
 type DependencyPhase = "preparing" | "downloading" | "verifying" | "installing" | "ready" | "error" | "closed";
 type DependencyStatus = { phase: DependencyPhase; error: string | null; retryable: boolean };
 const dependencyLabels: Record<DependencyPhase, string> = {
@@ -35,6 +38,7 @@ const rpc = { getStatus, getDetails, getHistory, getDependencyStatus, retryDepen
 type Snapshot = {
   status: Status | null;
   details: Details | null;
+  selectedEndpoint: string | null;
   error: string | null;
   busy: boolean;
   history: HistoryRow[];
@@ -44,7 +48,7 @@ type Snapshot = {
   retrying: boolean;
 };
 const initialSnapshot: Snapshot = {
-  status: null, details: null, error: null, busy: false, history: [], historyError: null,
+  status: null, details: null, selectedEndpoint: null, error: null, busy: false, history: [], historyError: null,
   dependency: null, dependencyError: null, retrying: false,
 };
 
@@ -92,21 +96,24 @@ function createFrontendCoordinator(api: typeof rpc, publish: (snapshot: Snapshot
     try {
       const next = await api.getDetails(mode);
       if (next && next.mode !== mode) throw new Error("Connection details did not match the running mode.");
-      if (current()) update({ details: next, error: null });
+      if (current()) update({ details: next, error: null, selectedEndpoint:
+        next?.mode === "web" && next.endpoints.some(endpoint => endpointKey(endpoint) === state.selectedEndpoint)
+          ? state.selectedEndpoint : null });
     } catch (e) {
-      if (current()) update({ details: null, error: String(e) });
+      if (current()) update({ details: null, selectedEndpoint: null, error: String(e) });
     }
   });
   const applyStatus = (status: Status) => {
     const mode = status.status === "running" ? status.mode : null;
     const sameMode = mode !== null && state.status?.status === "running" && state.status.mode === mode;
     if (!sameMode) addresses.invalidate();
-    update({ status, busy: false, details: sameMode ? state.details : null, error: sameMode ? state.error : null });
+    update({ status, busy: false, details: sameMode ? state.details : null,
+      selectedEndpoint: sameMode ? state.selectedEndpoint : null, error: sameMode ? state.error : null });
     if (mode) void refreshDetails(mode);
   };
   const statusFailed = (e: unknown) => {
     addresses.invalidate();
-    update({ status: null, busy: false, details: null, error: String(e) });
+    update({ status: null, busy: false, details: null, selectedEndpoint: null, error: String(e) });
   };
   const refreshServer = () => server.read(state.busy, async current => {
     try {
@@ -121,7 +128,7 @@ function createFrontendCoordinator(api: typeof rpc, publish: (snapshot: Snapshot
     addresses.invalidate();
     history.invalidate();
     dependency.invalidate(); // retryable is conditional on the server not being active
-    update({ busy: true, details: null, error: null });
+    update({ busy: true, details: null, selectedEndpoint: null, error: null });
     try {
       const next = await fn();
       if (active) applyStatus(next);
@@ -153,6 +160,11 @@ function createFrontendCoordinator(api: typeof rpc, publish: (snapshot: Snapshot
   return {
     refresh: () => Promise.all([refreshServer(), refreshHistory(), refreshDependency()]),
     action, retrySetup, mutateHistory,
+    selectEndpoint: (key: string) => {
+      if (!state.busy && state.details?.mode === "web" && state.details.endpoints.some(endpoint => endpointKey(endpoint) === key)) {
+        update({ selectedEndpoint: key });
+      }
+    },
     dispose: () => { active = false; },
   };
 }
@@ -181,12 +193,52 @@ function historyPresence(row: HistoryRow, status: Status | null): "Online" | "Of
   return (row.label ?? null) === connection.label && (row.ip ?? null) === connection.ip ? "Online" : "Offline";
 }
 
+function ConnectionAddresses({ mode, details, selectedEndpoint, selectEndpoint }: {
+  mode: Mode; details: Details | null; selectedEndpoint: string | null; selectEndpoint: (key: string) => void;
+}) {
+  const textStyle = { padding: "8px 12px", overflowWrap: "anywhere" } as const;
+  if (!details?.endpoints.length || details.mode !== mode) return <PanelSectionRow><div role="status" style={textStyle}>
+    No connection address verified yet. {mode === "wifi"
+      ? "Open MicYou on your phone on the same LAN; try discovery or enter the server address and port if you know them."
+      : "If you know the Deck’s address and MicYou Web port, you can enter the HTTPS address in your phone’s browser."}
+  </div></PanelSectionRow>;
+  if (details.mode === "wifi") return <PanelSectionRow><div style={textStyle}>
+    <b>MicYou app / Wi-Fi</b><br />Open MicYou on your phone on the same LAN; discover the server or enter its address and port manually.
+    <ul>{details.endpoints.map(({ host, port, interfaces }) => <li key={host}>
+      {host.includes(":") ? `[${host}]` : host}:{port} ({interfaces.join(", ")})
+    </li>)}</ul>
+  </div></PanelSectionRow>;
+
+  const { endpoints } = details;
+  const chosen = endpoints.length === 1 ? endpoints[0] : endpoints.find(endpoint => endpointKey(endpoint) === selectedEndpoint);
+  return <>
+    <PanelSectionRow><div style={textStyle}><b>Browser / Web</b><br />
+      {endpoints.length > 1 ? "Choose the address on your phone’s network to show its QR code, or enter that HTTPS address manually."
+        : "Scan the QR code or enter the HTTPS address in your phone’s browser."}
+    </div></PanelSectionRow>
+    {endpoints.length > 1 && endpoints.map(endpoint => {
+      const key = endpointKey(endpoint);
+      return <PanelSectionRow key={key}><ButtonItem layout="below" onClick={() => selectEndpoint(key)}>
+        <span style={{ overflowWrap: "anywhere" }}>{endpoint.url} ({endpoint.interfaces.join(", ")}){chosen === endpoint ? " ✓" : ""}</span>
+      </ButtonItem></PanelSectionRow>;
+    })}
+    {chosen && <PanelSectionRow><div style={{ ...textStyle, textAlign: "center" }}>
+      {chosen.url}<br />
+      <div style={{ margin: "10px auto", background: "white", display: "inline-block", lineHeight: 0 }}>
+        <QRCodeSVG value={chosen.url} size={176} marginSize={4} level="M" bgColor="#ffffff" fgColor="#000000"
+          xmlns="http://www.w3.org/2000/svg" title={`QR code for browser URL ${chosen.url}`}
+          aria-label={`QR code for browser URL ${chosen.url}`} />
+      </div><br />This QR is not for native MicYou-app pairing.
+    </div></PanelSectionRow>}
+  </>;
+}
+
 function Content() {
   const [mode, setMode] = useState<Mode | null>(null);
   const [trustedNetwork, setTrustedNetwork] = useState(false);
   const [rememberClients, setRememberClients] = useState(false);
   const [snapshot, setSnapshot] = useState(initialSnapshot);
-  const { status, details, error, busy, history, historyError, dependency, dependencyError, retrying } = snapshot;
+  const { status, details, selectedEndpoint, error, busy, history, historyError, dependency, dependencyError, retrying } = snapshot;
   const controller = useRef<ReturnType<typeof createFrontendCoordinator> | null>(null);
 
   useEffect(() => {
@@ -234,6 +286,8 @@ function Content() {
     <PanelSectionRow><ButtonItem layout="below" disabled={!status || busy || (!running && (!dependencyReady || mode === null || !trustedNetwork))} onClick={toggleServer}>{busy ? "Please wait…" : running ? "Stop server" : !status ? "Server status unavailable" : !dependencyReady ? "MicYou setup required" : mode === null ? "Select a connection mode" : `Start ${mode === "wifi" ? "Wi-Fi" : "Web"}`}</ButtonItem></PanelSectionRow>
     <PanelSectionRow><div role="status" style={{ padding: "8px 12px", lineHeight: 1.4 }}>Server process: {busy ? running ? "Stopping…" : "Starting…" : !status ? "Unknown" : running ? "Running" : status.status === "error" ? "Error" : "Stopped"}{running && !busy && status.mode ? ` (${status.mode})` : ""}.</div></PanelSectionRow>
     <PanelSectionRow><div role="status" style={{ padding: "8px 12px", lineHeight: 1.4 }}>Client: {running && !busy ? connectionLabel : !status || busy ? "Connection unknown" : "Not available while server is stopped"}. Connected does not mean audio is audible.</div></PanelSectionRow>
+    {running && !busy && status.mode && <ConnectionAddresses mode={status.mode} details={details} selectedEndpoint={selectedEndpoint}
+      selectEndpoint={key => controller.current?.selectEndpoint(key)} />}
     {status && !status.history_persistence_available && <PanelSectionRow><div role="alert" style={{ color: "#ffb4ab", padding: "8px 12px", overflowWrap: "anywhere" }}>{status.history_warning || "Client history storage is unavailable; history changes will not persist."}</div></PanelSectionRow>}
     <PanelSectionRow><div style={{ padding: "8px 12px" }}><b>Client history</b>
       {history.map(row => {
@@ -253,8 +307,6 @@ function Content() {
       <div>If saving is on for this session, clearing history does not turn it off. New activity may be saved.</div>
       {historyError && <div role="alert" style={{ color: "#ffb4ab", overflowWrap: "anywhere" }}>{historyError}</div>}
     </div></PanelSectionRow>
-    {running && !busy && !details && !error && <PanelSectionRow><div role="status" style={{ padding: "8px 12px" }}>No connection address verified yet. If several network interfaces are active, Decky cannot choose an address for you.</div></PanelSectionRow>}
-    {running && details && (details.mode === "wifi" ? <PanelSectionRow><div style={{ padding: "8px 12px", overflowWrap: "anywhere" }}><b>MicYou app / Wi-Fi</b><br />{details.host.includes(":") ? `[${details.host}]` : details.host}:{details.port}<br />Open MicYou on your phone on the same LAN; discover the server or enter these details manually.</div></PanelSectionRow> : details.url ? <PanelSectionRow><div style={{ padding: "8px 12px", textAlign: "center", overflowWrap: "anywhere" }}><b>Browser / Web</b><br />{details.url}<br /><div style={{ margin: "10px auto", width: 176, background: "white", padding: 8, display: "inline-block" }}><QRCodeSVG value={details.url} size={160} title={`QR code for browser URL ${details.url}`} aria-label={`QR code for browser URL ${details.url}`} /></div><br />Scan to open the browser client. This QR is not for native MicYou-app pairing.</div></PanelSectionRow> : <PanelSectionRow><div role="alert" style={{ padding: "8px 12px" }}>Web address unavailable; no LAN address could be determined.</div></PanelSectionRow>)}
     {(error || status?.error) && <PanelSectionRow><div role="alert" style={{ color: "#ffb4ab", padding: "8px 12px", overflowWrap: "anywhere" }}>{error || status?.error}</div></PanelSectionRow>}
   </PanelSection>;
 }

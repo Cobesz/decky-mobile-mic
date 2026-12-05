@@ -1,22 +1,39 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import test from 'node:test';
 import ts from 'typescript';
 
 // The archive's frontend source allowlist is index.tsx. Expose its actual helpers
 // in the test compilation only; the Decky bundle keeps its default-only export.
 const source = readFileSync(new URL('../src/index.tsx', import.meta.url), 'utf8');
-const { outputText } = ts.transpileModule(source + '\nexport { createFrontendCoordinator, clientLabel, historyPresence };', {
+const { outputText } = ts.transpileModule(source + '\nexport { createFrontendCoordinator, clientLabel, historyPresence, ConnectionAddresses, endpointKey };', {
   fileName: 'index.tsx',
   compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2020 },
 });
-const exports = {};
-new Function('require', 'exports', outputText)(name => {
-  if (name === '@decky/api') return { definePlugin: define => define, callable: () => () => assert.fail('Unexpected Decky RPC') };
-  if (['react', 'react/jsx-runtime', '@decky/ui', 'qrcode.react', 'react-icons/fa'].includes(name)) return {};
-  assert.fail(`Unexpected import: ${name}`);
-}, exports);
-const { createFrontendCoordinator, clientLabel, historyPresence } = exports;
+const require = createRequire(import.meta.url);
+function loadFrontend(realReact = false) {
+  const exports = {};
+  new Function('require', 'exports', outputText)(name => {
+    if (name === '@decky/api') return { definePlugin: define => define, callable: () => () => assert.fail('Unexpected Decky RPC') };
+    if (name === '@decky/ui') {
+      return realReact ? { PanelSectionRow: ({ children }) => children, ButtonItem: ({ children }) => children }
+        : { PanelSectionRow: 'row', ButtonItem: 'button' };
+    }
+    if (name === 'react-icons/fa') return {};
+    if (realReact) return require(name);
+    if (name === 'react/jsx-runtime') {
+      const jsx = (type, props) => ({ type, props });
+      return { Fragment: 'fragment', jsx, jsxs: jsx };
+    }
+    if (name === 'qrcode.react') return { QRCodeSVG: 'qr' };
+    if (name === 'react') return {};
+    assert.fail(`Unexpected import: ${name}`);
+  }, exports);
+  return exports;
+}
+const { createFrontendCoordinator, clientLabel, historyPresence, ConnectionAddresses, endpointKey } = loadFrontend();
 
 function deferred() {
   let resolve, reject;
@@ -29,7 +46,10 @@ const status = (mode = null, count = null) => ({
   history_persistence_available: true, history_warning: null,
   connection: { state: count ? 'connected' : 'waiting', client_type: count ? 'web' : null, label: null, ip: null, count },
 });
-const address = (mode, host = '192.0.2.1') => ({ mode, host, port: 8443, url: `https://${host}:8443` });
+const endpoint = (host, port = 8443, iface = 'wlan0') => ({
+  host, port, interfaces: [iface], url: `https://${host.includes(':') ? `[${host}]` : host}:${port}`,
+});
+const address = (mode, ...endpoints) => ({ mode, endpoints: endpoints.length ? endpoints : [endpoint('192.0.2.1')] });
 const ready = { phase: 'ready', error: null, retryable: false };
 const setupError = { phase: 'error', error: 'Install failed', retryable: true };
 const row = { key: 'web', client_type: 'web', label: 'Browser clients', online: true, count: 8, alias: '' };
@@ -144,7 +164,7 @@ test('details failure removes the address, status failure removes live presence,
     getHistory: async () => [row],
   });
   await h.refresh();
-  assert.ok(h.state.details.url);
+  assert.ok(h.state.details.endpoints[0].url);
   failDetails = true;
   await h.refresh();
   assert.equal(h.state.details, null);
@@ -174,12 +194,107 @@ test('a valid null endpoint clears a previously verified address without allegin
   let endpoint = address('web');
   const h = harness({ getStatus: async () => status('web'), getDetails: async () => endpoint });
   await h.refresh();
-  assert.ok(h.state.details?.url);
+  assert.ok(h.state.details?.endpoints[0].url);
   endpoint = null;
   await h.refresh();
   assert.equal(h.state.details, null);
   assert.equal(h.state.error, null);
   assert.equal(h.state.status.status, 'running');
+});
+
+function nodes(tree, type) {
+  if (Array.isArray(tree)) return tree.flatMap(child => nodes(child, type));
+  if (!tree || typeof tree !== 'object') return [];
+  return [...(tree.type === type ? [tree.props] : []), ...nodes(tree.props?.children, type)];
+}
+
+test('ambiguous Web endpoints are manual choices; stale selections do not survive network, port, or stop changes', async () => {
+  const wifi = endpoint('192.0.2.4'), ethernet = endpoint('fd00::7', 8443, 'eth0');
+  let details = address('web', wifi, ethernet);
+  const h = harness({ getStatus: async () => status('web'), getDetails: async () => details });
+  const render = () => h.state.status?.status === 'running' && !h.state.busy && ConnectionAddresses({
+    mode: 'web', ...h.state, selectEndpoint: h.selectEndpoint,
+  });
+  const qr = () => nodes(render(), 'qr').map(props => props.value);
+  await h.refresh();
+  assert.deepEqual(qr(), []);
+  const [chooseWifi, chooseEthernet] = nodes(render(), 'button');
+  assert.equal(chooseWifi.children.props.children[0], wifi.url);
+  assert.equal(chooseEthernet.children.props.children[0], ethernet.url);
+  chooseWifi.onClick();
+  assert.deepEqual(qr(), [wifi.url]);
+  await h.refresh();
+  assert.deepEqual(qr(), [wifi.url]);
+
+  const changedAddress = endpoint('192.0.2.5');
+  details = address('web', changedAddress, ethernet);
+  await h.refresh();
+  chooseWifi.onClick(); // A now-stale button cannot select its old address.
+  assert.deepEqual(qr(), []);
+  nodes(render(), 'button')[0].onClick();
+  assert.deepEqual(qr(), [changedAddress.url]);
+
+  const changedPort = endpoint(changedAddress.host, 9443);
+  details = address('web', changedPort, endpoint(ethernet.host, 9443, 'eth0'));
+  await h.refresh();
+  assert.deepEqual(qr(), []);
+  nodes(render(), 'button')[1].onClick();
+  assert.deepEqual(qr(), ['https://[fd00::7]:9443']);
+  const stop = deferred();
+  const stopping = h.action(() => stop.promise);
+  assert.deepEqual(qr(), []);
+  stop.resolve(status());
+  await stopping;
+  assert.deepEqual(qr(), []);
+  assert.equal(h.state.selectedEndpoint, null);
+});
+
+test('sole Web endpoint shows a QR, native Wi-Fi shows only manual host and port', () => {
+  const wifi = endpoint('192.0.2.4');
+  const ipv6 = endpoint('fd00::7');
+  const render = (mode, details) => ConnectionAddresses({ mode, details, selectedEndpoint: null, selectEndpoint: assert.fail });
+  const [qr] = nodes(render('web', address('web', wifi)), 'qr');
+  assert.equal(qr.value, wifi.url);
+  assert.equal(qr.marginSize, 4);
+  const manual = render('wifi', address('wifi', wifi, ipv6));
+  assert.deepEqual(nodes(manual, 'qr'), []);
+  assert.match(JSON.stringify(nodes(manual, 'li')), /192\.0\.2\.4.*8443.*\[fd00::7\].*8443/);
+  assert.deepEqual(nodes(render('web', null), 'qr'), []);
+});
+
+// Optical test dependencies are not shipped: React, React DOM and resvg on
+// NODE_PATH, and OpenCV (cv2) in PYTHON. Enable with DECODE_WEB_QR=1.
+test('actual rendered Web SVG has a quiet zone and optically decodes to the exact IPv4 and IPv6 URLs', {
+  skip: process.env.DECODE_WEB_QR !== '1',
+}, () => {
+  const real = loadFrontend(true);
+  const { createElement } = require('react');
+  const { renderToStaticMarkup } = require('react-dom/server');
+  const { Resvg } = require('@resvg/resvg-js');
+  const ipv4 = endpoint('192.0.2.4', 9443), ipv6 = endpoint('2001:db8:abcd:9876:1234:5678:9abc:def0', 65535, 'eth0');
+  for (const chosen of [ipv4, ipv6]) {
+    const markup = renderToStaticMarkup(createElement(real.ConnectionAddresses, {
+      mode: 'web', details: address('web', ipv4, ipv6), selectedEndpoint: endpointKey(chosen), selectEndpoint: assert.fail,
+    }));
+    const [svg] = markup.match(/<svg\b.+?<\/svg>/s);
+    const [, dimension] = svg.match(/viewBox="0 0 (\d+) \1"/);
+    // Sample at the displayed size and at exactly 8 pixels per QR module.
+    for (const size of [176, Number(dimension) * 8]) {
+      const png = new Resvg(svg, { fitTo: { mode: 'width', value: size } }).render().asPng();
+      const result = spawnSync(process.env.PYTHON || 'python3', ['-c', `
+import sys, cv2, numpy as np
+image = cv2.imdecode(np.frombuffer(sys.stdin.buffer.read(), np.uint8), cv2.IMREAD_GRAYSCALE)
+if image.shape[0] == int(sys.argv[1]) * 8:
+    assert np.all(image[:32, :] == 255) and np.all(image[-32:, :] == 255)
+    assert np.all(image[:, :32] == 255) and np.all(image[:, -32:] == 255)
+    assert image[36, 36] == 0  # finder starts after those four modules
+print(cv2.QRCodeDetector().detectAndDecode(image)[0])
+`, dimension], { input: png, encoding: 'utf8' });
+      assert.ifError(result.error);
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.stdout.trim(), chosen.url);
+    }
+  }
 });
 
 test('failed action clears busy; poll recovery clears transport error without masking a backend error', async () => {

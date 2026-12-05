@@ -37,7 +37,8 @@ BACKEND = dedent('''
             print(json.dumps({"error": str(err)}), flush=True)
             return
         print(json.dumps(dict(status, supervisor_pid=supervisor.process.pid)), flush=True)
-        await asyncio.to_thread(sys.stdin.buffer.read, 1)
+        while await asyncio.to_thread(sys.stdin.buffer.read, 1) == b"S":
+            print(json.dumps(await supervisor.get_status()), flush=True)
         await supervisor.stop_server()
 
     asyncio.run(main())
@@ -75,6 +76,7 @@ CLI = dedent('''
             raise SystemExit(0)
 
     signal.signal(signal.SIGINT, stop)
+    (root / "ready").touch()
     with (root / "launches").open("a") as log:
         print(os.getpid(), file=log)
     subprocess.Popen([sys.executable, str(root / "listener.py"), str(root), os.environ["FIXTURE_PORT"]])
@@ -133,6 +135,11 @@ class ServerGuardianTests(unittest.IsolatedAsyncioTestCase):
     async def listener(self):
         path = self.root / "listener.json"
         return json.loads(await self.until(lambda: path.read_text() if path.exists() else None))
+
+    async def status(self, backend):
+        backend.stdin.write(b"S")
+        await backend.stdin.drain()
+        return json.loads(await asyncio.wait_for(backend.stdout.readline(), 5))
 
     @staticmethod
     def is_open(port):
@@ -207,6 +214,54 @@ class ServerGuardianTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(backend.returncode)
         self.assertFalse((self.root / "sigint").exists())
 
+    async def test_guardian_sigkill_reaps_cli_and_helper_and_allows_restart(self):
+        sentinel = await asyncio.create_subprocess_exec(sys.executable, "-c", "import time; time.sleep(20)",
+                                                        start_new_session=True)
+        self.addAsyncCleanup(self.kill_sentinel, sentinel)
+        backend, reply = await self.launch(behavior="ignore")
+        self.assertEqual(reply["status"], "running")
+        guardian = reply["supervisor_pid"]
+        listener = await self.listener()
+        cli, = self.launches()
+
+        await self.until((self.root / "ready").exists)
+        os.kill(guardian, signal.SIGKILL)
+        self.assertIsNone(backend.returncode)
+        # The backend survives its guardian and must close the orphaned
+        # CLI session instead of leaving the listener and helper behind.
+        await self.until(lambda: not self.is_open(listener["port"]), 8)
+        await self.until(lambda: all(not Path(f"/proc/{pid}").exists() for pid in (cli, listener["pid"])), 8)
+        self.assertIsNone(sentinel.returncode)
+        current = await self.status(backend)
+        self.assertEqual(current["status"], "error")
+        self.assertIsNone(current["mode"])
+        self.assertIn("guardian", current["error"])
+
+        (self.root / "listener.json").unlink()
+        replacement, reply = await self.launch(port=listener["port"], package="replacement-package")
+        self.assertEqual(reply["status"], "running")
+        replacement.stdin.close()
+        self.assertEqual(await asyncio.wait_for(replacement.wait(), 5), 0)
+        self.assertFalse(self.is_open(listener["port"]))
+
+    async def test_guardian_sigkill_sends_sigint_for_graceful_cleanup(self):
+        backend, reply = await self.launch(behavior="graceful")
+        self.assertEqual(reply["status"], "running")
+        guardian = reply["supervisor_pid"]
+        listener = await self.listener()
+        cli, = self.launches()
+
+        await self.until((self.root / "ready").exists)
+        os.kill(guardian, signal.SIGKILL)
+        # PDEATHSIG must deliver SIGINT to the CLI, not only a later force-kill.
+        await self.until((self.root / "sigint").exists, 2)
+        (self.root / "release").touch()
+        await self.until((self.root / "grace-complete").exists, 5)
+        await self.until(lambda: not self.is_open(listener["port"]), 5)
+        await self.until(lambda: all(not Path(f"/proc/{pid}").exists() for pid in (cli, listener["pid"])), 5)
+        current = await self.status(backend)
+        self.assertEqual(current["status"], "error")
+
     async def test_eof_without_start_does_not_spawn(self):
         runtime = self.root / "runtime"
         info = runtime.stat()
@@ -232,7 +287,8 @@ class ServerGuardianTests(unittest.IsolatedAsyncioTestCase):
 
     @staticmethod
     async def kill_sentinel(child):
-        child.stdin.close()
+        if child.stdin is not None:
+            child.stdin.close()
         if child.returncode is None:
             child.kill()
         await child.wait()

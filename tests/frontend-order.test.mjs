@@ -311,7 +311,8 @@ test('both modes start after selection alone; setup and optional history still g
       const chosen = render();
       const toggles = nodes(chosen, 'toggle');
       assert.deepEqual(toggles.map(({ label, checked }) => [label, checked]), [['Save client history for this session', false]]);
-      assert.doesNotMatch(text(chosen), /trusted network|authenticate phones/i);
+      assert.match(text(chosen), /Use only on trusted local networks\. Connections are not authenticated\./);
+      assert.doesNotMatch(text(chosen), /I am on a trusted network/i);
       const start = button(chosen, startLabel);
       assert.equal(start.disabled, false);
       start.onClick(); await tick();

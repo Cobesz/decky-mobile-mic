@@ -23,6 +23,7 @@ WRAPPER = (
     'upstream/artifact-lock.json', 'src/index.tsx', 'pnpm-lock.yaml', 'rollup.config.js',
     'tsconfig.json', 'scripts/package-plugin.py', 'LICENSE', 'THIRD_PARTY_NOTICES.md',
     'README.md', 'USER-GUIDE.md', 'CONTRIBUTING.md', 'SECURITY.md', 'docs/ALPHA.md', 'docs/RELEASING.md',
+    'docs/COMPATIBILITY.md', 'docs/GUARDIAN-LIFECYCLE.md', 'docs/HARDWARE-ACCEPTANCE.md',
     *(f'licenses/{notice}' for notice in NOTICES),
 )
 UPSTREAM_LICENSE = 'licenses/micyou-v2.2.3.txt'
@@ -35,6 +36,12 @@ def require(condition, message):
 
 def git(root, *args):
     return subprocess.check_output(['git', '-C', str(root), *args])
+
+
+def validate_release_tag(tag):
+    if tag is not None:
+        require(re.fullmatch(r'v[0-9A-Za-z.+_-]{1,63}', tag), 'Invalid release tag')
+    return tag
 
 
 def clean_wrapper(root, commit):
@@ -119,7 +126,8 @@ def write_plugin(output, files, meta):
         os.link(tmp.name, output)  # Atomic and refuses an existing target.
 
 
-def build_tree(wrapper, commit, decky_source, micyou_source, output):
+def build_tree(wrapper, commit, decky_source, micyou_source, output, release_tag=None):
+    validate_release_tag(release_tag)
     # Reuse the audited npm/source pin and bundle inventory checks. This import
     # is intentionally build-only: the shipped relinker does not need the kit.
     kit = __import__('package-alpha-kit')
@@ -150,7 +158,7 @@ def build_tree(wrapper, commit, decky_source, micyou_source, output):
         bundle = read_frontend(checkout / 'dist')
     files = {**wrapper, **bundle, UPSTREAM_LICENSE: upstream_license,
              **{f'vendor/decky-api/{name}': payload for name, payload in tree.items()}}
-    write_plugin(output, files, {
+    metadata = {
         'schema_version': 1,
         'wrapper_commit': commit,
         'wrapper_version': version,
@@ -160,12 +168,16 @@ def build_tree(wrapper, commit, decky_source, micyou_source, output):
         'native_binaries_included': False,
         'runtime_dependency': {'upstream': upstream, 'artifact': lock['appImageArtifact'],
                                'lock': 'upstream/artifact-lock.json'},
-    })
+    }
+    if release_tag is not None:
+        metadata['release_tag'] = release_tag
+    write_plugin(output, files, metadata)
 
 
-def build(root, commit, decky_source, micyou_source, output):
+def build(root, commit, decky_source, micyou_source, output, release_tag=None):
+    validate_release_tag(release_tag)
     require(not output.exists() and not output.is_symlink(), f'Destination already exists: {output}')
-    build_tree(clean_wrapper(root, commit), commit, decky_source, micyou_source, output)
+    build_tree(clean_wrapper(root, commit), commit, decky_source, micyou_source, output, release_tag)
 
 
 def relink(original, dist, output):
@@ -192,11 +204,13 @@ def main():
     parser.add_argument('--source-commit', help='full reviewed wrapper commit SHA, at clean HEAD')
     parser.add_argument('--decky-api-source', type=Path, help='local Decky loader-api checkout at v1.1.3')
     parser.add_argument('--micyou-source', type=Path, help='local MicYou Git repo with v2.2.3 (license only)')
+    parser.add_argument('--release-tag', help='annotated release tag; recorded in SOURCE.json')
     parser.add_argument('--relink-from', type=Path, help='trusted original wrapper ZIP to repack for local use')
     parser.add_argument('--relinked-dist', type=Path, help='rebuilt dist directory; required with --relink-from')
     parser.add_argument('--output', type=Path, required=True, help='new ZIP in an existing output directory')
     args = parser.parse_args()
     try:
+        validate_release_tag(args.release_tag)
         if args.relink_from:
             if not args.relinked_dist or any((args.source_commit, args.decky_api_source, args.micyou_source)):
                 parser.error('--relink-from needs --relinked-dist, not the release-build inputs')
@@ -204,7 +218,8 @@ def main():
         else:
             if args.relinked_dist or not all((args.source_commit, args.decky_api_source, args.micyou_source)):
                 parser.error('building requires --source-commit, --decky-api-source and --micyou-source')
-            build(ROOT, args.source_commit, args.decky_api_source, args.micyou_source, args.output)
+            build(ROOT, args.source_commit, args.decky_api_source, args.micyou_source, args.output,
+                  args.release_tag)
     except (ValueError, KeyError, OSError, subprocess.CalledProcessError, zipfile.BadZipFile) as error:
         parser.exit(1, f'Plugin ZIP build failed: {error}\n')
     print(f'Created {args.output}. Contains no MicYou executable or native payload.')

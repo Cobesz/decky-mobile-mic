@@ -37,21 +37,38 @@ class SessionPrivacyTests(unittest.IsolatedAsyncioTestCase):
         self.spawn = stack.enter_context(patch.object(self.supervisor, "_spawn_guardian", side_effect=self.fake_child))
         self.addAsyncCleanup(self.finish_child)
 
-    @staticmethod
-    async def fake_child(*args, **kwargs):
-        return SimpleNamespace(stdout=asyncio.StreamReader(), returncode=None, wait=AsyncMock(return_value=0),
-                               stdin=Mock(), stderr=Mock(readline=AsyncMock(return_value=b"started 123\n")))
+    class FakeProcess:
+        def __init__(self, write_fd=None):
+            self.returncode = None
+            self.stdin = Mock()
+            self.stderr = Mock(readline=AsyncMock(return_value=b"started 123\n"))
+            self._done = asyncio.Event()
+            self._write_fd = os.dup(write_fd) if write_fd is not None else None
+
+        async def wait(self):
+            await self._done.wait()
+            return self.returncode
+
+        def exit(self, code=0):
+            self.returncode = code
+            if self._write_fd is not None:
+                os.close(self._write_fd)
+                self._write_fd = None
+            self._done.set()
+
+    async def fake_child(self, *args, **kwargs):
+        fds = kwargs.get("pass_fds") or ()
+        return self.FakeProcess(fds[1] if len(fds) == 2 else None)
 
     async def finish_child(self):
         proc = self.supervisor.process
         if proc is not None:
-            proc.stdout.feed_eof()
-            proc.returncode = 0
+            proc.exit(0)
         await self.plugin.stop_server()
 
     async def report(self, line):
-        self.supervisor.process.stdout.feed_data(line.encode() + b"\n")
-        self.supervisor.process.stdout.feed_eof()
+        self.supervisor._output_reader.feed_data(line.encode() + b"\n")
+        self.supervisor._output_reader.feed_eof()
         await asyncio.wait_for(self.supervisor._stdout_task, timeout=1)
         return (await self.plugin.get_status())["connection"]
 
@@ -99,7 +116,7 @@ class SessionPrivacyTests(unittest.IsolatedAsyncioTestCase):
     async def test_clear_does_not_change_live_status_or_this_launchs_opt_in(self):
         await self.plugin.start_server("web", True)
         proc = self.supervisor.process
-        proc.stdout.feed_data(b"[web] clients: 1\n")
+        self.supervisor._output_reader.feed_data(b"[web] clients: 1\n")
         for _ in range(100):
             if self.history_path.exists():
                 break
@@ -117,10 +134,9 @@ class SessionPrivacyTests(unittest.IsolatedAsyncioTestCase):
         await self.plugin.start_server("wifi", True)
         old = self.supervisor.process
         old_reader = self.supervisor._stdout_task
-        old.returncode = 0
+        old.exit(0)
         await self.plugin.start_server("web")
         self.assertTrue(old_reader.done())
-        old.stdout.feed_data(b"[mic] connected: MicYou iOS (192.0.2.2)\n")
         self.assertEqual((await self.report("[web] clients: 1"))["client_type"], "web")
         self.assertFalse(self.history_path.exists())
 

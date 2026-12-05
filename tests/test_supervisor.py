@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 from pathlib import Path
 
-from plugin.main import Plugin, ServerSupervisor, pipewire_child_environment
+from plugin.main import Plugin, ServerSupervisor, _session_members, pipewire_child_environment
 
 
 class PipeWireEnvironmentTests(unittest.TestCase):
@@ -50,6 +50,25 @@ class PipeWireEnvironmentTests(unittest.TestCase):
             inherited = {"XDG_RUNTIME_DIR": str(runtime), "KEEP": "yes"}
             self.assertEqual(pipewire_child_environment(inherited, os.getuid()), inherited)
 
+
+class SessionReapScopeTests(unittest.TestCase):
+    @staticmethod
+    def write_stat(proc_root, pid, session, start):
+        fields = ["S", "1", "1", str(session), *(["0"] * 15), str(start)]
+        directory = proc_root / str(pid)
+        directory.mkdir()
+        (directory / "stat").write_text(f"{pid} (mic) {' '.join(fields)}\n", encoding="utf-8")
+
+    def test_reused_leader_pid_is_not_treated_as_the_old_session(self):
+        with tempfile.TemporaryDirectory() as root:
+            proc_root = Path(root)
+            self.write_stat(proc_root, 100, 100, 500)
+            self.write_stat(proc_root, 101, 100, 501)
+            self.assertEqual(sorted(_session_members(100, 500, proc_root)), [(100, "500"), (101, "501")])
+            # The old leader is gone and PID 100 now leads an unrelated session.
+            (proc_root / "100" / "stat").write_text(
+                f"100 (new) {' '.join(['S', '1', '1', '100', *(['0'] * 15), '900'])}\n", encoding="utf-8")
+            self.assertEqual(_session_members(100, 500, proc_root), [])
 
 class SupervisorTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
@@ -264,11 +283,11 @@ class SupervisorTests(unittest.IsolatedAsyncioTestCase):
         self.s.executable.chmod(0o755)
         await self.s.start_server("wifi")
         await asyncio.sleep(.9)
-        await asyncio.wait_for(self.s.process.wait(), timeout=2)
+        self.assertIsNone(self.s.process)
         status = await self.s.get_status()
         self.assertEqual(status["status"], "error")
         self.assertEqual(status["error"], "MicYou CLI exited unexpectedly (code 7)")
-        self.assertEqual(status["connection"]["state"], "waiting")
+        self.assertEqual(status["connection"]["state"], "disconnected")
         self.assertIsNone(status["connection"]["ip"])
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux guardian integration")

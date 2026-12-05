@@ -11,6 +11,24 @@ from unittest.mock import AsyncMock, Mock, patch
 from plugin import main as backend
 
 
+class FakeGuardian:
+    def __init__(self):
+        self.returncode = None
+        self._done = asyncio.Event()
+        self.stdin = Mock()
+        self.stdin.close.side_effect = self._close
+        self.stderr = Mock(readline=AsyncMock(return_value=b"started 123\n"))
+        self.wait = AsyncMock(side_effect=self._wait)
+
+    def _close(self):
+        self.returncode = 0
+        self._done.set()
+
+    async def _wait(self):
+        await self._done.wait()
+        return self.returncode
+
+
 class DependencyLifecycleTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         stack = ExitStack()
@@ -154,15 +172,11 @@ class DependencyLifecycleTests(unittest.IsolatedAsyncioTestCase):
         await self.plugin._unload()
         child.stdin.close.assert_called_once()
         self.assertIsNone(self.plugin.supervisor.process)
-        child.wait.assert_awaited_once()
+        child.wait.assert_awaited()
 
     @staticmethod
     def guardian_fixture():
-        child = SimpleNamespace(returncode=None, stdin=Mock(), stdout=asyncio.StreamReader(),
-                                stderr=Mock(readline=AsyncMock(return_value=b"started 123\n")),
-                                wait=AsyncMock(return_value=0))
-        child.stdin.close.side_effect = lambda: setattr(child, "returncode", 0)
-        return child
+        return FakeGuardian()
 
     async def test_frozen_linux_child_uses_system_library_path_and_keeps_pipewire(self):
         await self.ready()

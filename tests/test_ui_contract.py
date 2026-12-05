@@ -10,6 +10,7 @@ class UiConnectionContractTests(unittest.TestCase):
         self.assertIn("Waiting for connection", source)
         self.assertIn("Connection error", source)
         self.assertIn("Connected does not mean audio is audible", source)
+        self.assertIn("Use only on trusted local networks. Connections are not authenticated.", source)
         self.assertNotIn("audio is audible" , source.replace("Connected does not mean audio is audible", ""))
 
     def test_history_rows_render_filled_accessible_status_and_live_refresh(self):

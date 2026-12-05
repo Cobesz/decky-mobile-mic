@@ -1,8 +1,18 @@
 # Releases
 
-These instructions build the direct-install ZIP from a source checkout.
+The release ZIP is built by CI from a reviewed tag. Do not upload a locally built ZIP as the release artifact. Local packaging is for development verification only.
 
-## Build the ZIP
+## CI release pipeline
+
+1. Update `package.json` and the release notes.
+2. Commit the reviewed changes and merge them to `main`.
+3. Create an annotated `v0.1.0-alpha.7` tag on the exact release commit and push the tag.
+4. The `CI` workflow checks that the tag equals `v` plus `package.json` and that the tag points at the checked-out commit.
+5. CI builds and verifies the ZIP, writes `SHA256SUMS` and `CI-PROVENANCE.json`, and uploads the ZIP with both files as the `decky-mobile-mic-v0.1.0-alpha.7` artifact.
+6. Download that CI artifact. Verify its `SHA256SUMS` and `CI-PROVENANCE.json`, and check that `SOURCE.json` contains the tag, wrapper commit and artifact lock.
+7. Upload only those validated bytes to the private GitHub release draft.
+
+## Build the ZIP locally for verification
 
 Use a clean checkout at the reviewed commit, Node.js `24.23.0`, pnpm `10.34.9` and Python 3. Have local Git checkouts of Decky `loader-api` with the `v1.1.3` tag and MicYou with the locked `v2.2.3` tag. The MicYou checkout supplies only the license text; the packager doesn’t download the AppImage.
 
@@ -11,10 +21,10 @@ From the wrapper checkout, with the upstream checkouts next to it:
 ```sh
 python3 scripts/package-plugin.py --source-commit "$(git rev-parse HEAD)" \
   --decky-api-source ../loader-api --micyou-source ../MicYou \
-  --output ../decky-mobile-mic-v0.1.0-alpha.6.zip
+  --output ../decky-mobile-mic-v0.1.0-alpha.7.zip
 ```
 
-The packager installs locked frontend dependencies and builds from the committed sources. It does not create a tag or publish anything. For another version, update `package.json` first and match the ZIP filename and release tag to it. Don’t replace a published ZIP in place.
+The packager installs locked frontend dependencies and builds from the committed sources. It does not create a tag or publish anything. A local ZIP is for checking the contents; the release artifact must come from CI. For another version, update `package.json` first and match the ZIP filename and release tag to it. Don’t replace a published ZIP in place.
 
 ## Before publishing
 

@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.1.0-alpha.7
+
+- Add a compact trusted-local-network warning below Start. It does not block or add a confirmation step. Documentation now states explicitly that neither mode authenticates phones and that Wi-Fi audio is unencrypted.
+- Recover from an unexpected guardian exit. The CLI receives `SIGINT` through a parent-death signal, the backend owns the CLI output pipe so cleanup output survives, and the backend reaps only the recorded CLI session with start-time and `pidfd` checks. Status becomes an error and Start works again.
+- Add the corrected compatibility matrix. The glibc 2.43 floor maps to SteamOS 3.9+ and Fedora/Bazzite 44+, not Fedora 45. Expected compatibility is separated from the Linux container tests and from hardware that has not been tested.
+- Make the release ZIP tag-bound in CI. A `v*` tag must match `package.json` and the checked-out commit; CI builds the ZIP, records the tag in `SOURCE.json`, and uploads the ZIP with `SHA256SUMS` and `CI-PROVENANCE.json`.
+- Add guardian lifecycle, compatibility, hardware acceptance and backlog documentation, and include the relevant documents in the ZIP.
+
 ## v0.1.0-alpha.6
 
 - Set the virtual microphone’s description, nickname and media label to **Decky Mobile Mic**. Apps that display only the technical identifier will still show `MicYouVirtualMic`; routing is unchanged.

@@ -6,6 +6,7 @@ import logging
 import os
 import re
 import secrets
+import signal
 import shutil
 import stat
 import subprocess
@@ -237,6 +238,75 @@ def _process_start(proc_dir, guardian_pid):
     return fields[19] if int(fields[1]) == guardian_pid and fields[19].isdigit() else None
 
 
+def _session_stat(pid, proc_root=Path("/proc")):
+    # After the comm field: state, ppid, pgrp, session, ... starttime.
+    fields = (proc_root / str(pid) / "stat").read_text().rsplit(")", 1)[1].split()
+    return fields[19], int(fields[3])
+
+
+def _session_members(leader_pid, leader_start, proc_root=Path("/proc")):
+    # The CLI is a session leader. Every helper it starts inherits that
+    # session, and a session ID cannot be recycled while a member lives.
+    members, started = [], int(leader_start)
+    try:
+        # If the leader PID now belongs to a different process, our session
+        # is gone and the numeric ID may already be reused. Never scan it.
+        current_start, current_session = _session_stat(leader_pid, proc_root)
+        if current_start != str(leader_start) or current_session != leader_pid:
+            return members
+    except (OSError, ValueError, IndexError):
+        pass  # The leader may have exited; its live members still pin the ID.
+    try:
+        entries = list(os.scandir(proc_root))
+    except OSError:
+        return members
+    for entry in entries:
+        if not entry.name.isdigit():
+            continue
+        try:
+            start, session = _session_stat(entry.name, proc_root)
+            if session == leader_pid and start.isdigit() and int(start) >= started:
+                members.append((int(entry.name), start))
+        except (OSError, ValueError, IndexError):
+            continue
+    return members
+
+
+def _reap_session(leader_pid, leader_start, grace=2.0, proc_root=Path("/proc")):
+    """Kill the CLI and its helpers after guardian loss.
+
+    SIGINT gets a short chance to let MicYou restore audio. Every remaining
+    member is then signalled through a pidfd after rechecking its start time
+    and session, so a recycled PID can never be targeted.
+    """
+    deadline = time.monotonic() + grace
+    while time.monotonic() < deadline:
+        if not _session_members(leader_pid, leader_start, proc_root):
+            return True
+        time.sleep(0.05)
+    if not hasattr(os, "pidfd_open") or not hasattr(signal, "pidfd_send_signal"):
+        return False
+    deadline = time.monotonic() + 2.0
+    while time.monotonic() < deadline:
+        members = _session_members(leader_pid, leader_start, proc_root)
+        if not members:
+            return True
+        for pid, start in members:
+            try:
+                fd = os.pidfd_open(pid)
+            except (OSError, ProcessLookupError):
+                continue
+            try:
+                if _session_stat(pid, proc_root) == (start, leader_pid):
+                    signal.pidfd_send_signal(fd, signal.SIGKILL)
+            except (OSError, ValueError, IndexError):
+                pass
+            finally:
+                os.close(fd)
+        time.sleep(0.05)
+    return not _session_members(leader_pid, leader_start, proc_root)
+
+
 def _is_physical_link(name, sys_root):
     # Detect device-backed Ethernet (also the link type of ordinary Wi-Fi),
     # not names or stacked/software links. A guest vNIC can look like hardware.
@@ -372,6 +442,9 @@ class ServerSupervisor:
         self.error = None
         self.connection_state = {"state": "waiting", "client_type": None, "label": None, "ip": None, "count": None}
         self._stdout_task = None
+        self._output_reader = None
+        self._output_transport = None
+        self._guardian_task = None
         self._started_listener = None
         self._lock = asyncio.Lock()
         self.dependency = dependency
@@ -628,7 +701,7 @@ class ServerSupervisor:
         if not resources.is_dir() or not os.access(resources, os.R_OK):
             raise RuntimeError(f"MicYou resources missing/unreadable at {resources}; package lib/micyou/resources")
 
-    async def _spawn_guardian(self, executable, mode, env):
+    async def _spawn_guardian(self, executable, mode, env, *, pass_fds=()):
         if not sys.platform.startswith("linux"):
             raise RuntimeError("The MicYou server requires Linux.")
         if self.dependency is not None:
@@ -643,8 +716,8 @@ class ServerSupervisor:
         task = asyncio.create_task(asyncio.create_subprocess_exec(
             "/usr/bin/python3", "-I", "-S", "-B", str(Path(__file__).with_name("server_guardian.py")),
             str(runtime), str(device), str(inode), str(executable), "serve", "--mode", mode, "--quiet",
-            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-            env=env, start_new_session=True,
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
+            env=env, start_new_session=True, pass_fds=pass_fds,
         ))
         try:
             return await asyncio.shield(task)
@@ -684,12 +757,35 @@ class ServerSupervisor:
                 if sys.platform.startswith("linux"):
                     env = native_loader_environment(env)
                     env = pipewire_child_environment(env, os.getuid())
-                self.process = await self._spawn_guardian(executable, mode, env)
+                output_read, output_write = os.pipe()
+                env["DECKY_MICYOU_STDOUT_FD"] = str(output_write)
+                env["DECKY_MICYOU_DRAIN_FD"] = str(output_read)
+                try:
+                    self.process = await self._spawn_guardian(
+                        executable, mode, env, pass_fds=(output_read, output_write))
+                    os.close(output_write)
+                    output_write = None
+                    reader = asyncio.StreamReader()
+                    transport, _ = await asyncio.get_running_loop().connect_read_pipe(
+                        lambda: asyncio.StreamReaderProtocol(reader),
+                        os.fdopen(output_read, "rb", buffering=0),
+                    )
+                    output_read = None
+                    self._output_reader, self._output_transport = reader, transport
+                except BaseException:
+                    for fd in (output_read, output_write):
+                        if fd is not None:
+                            try:
+                                os.close(fd)
+                            except OSError:
+                                pass
+                    raise
                 if self.dependency is not None and self.dependency.closed:
                     raise RuntimeError("MicYou plugin is unloading.")
                 # The choice belongs to this child, never to the next start.
                 self._stdout_task = asyncio.create_task(self._read_stdout(
-                    self.process, remember_clients=remember_clients and self.history_path is not None,
+                    self.process, self._output_reader,
+                    remember_clients=remember_clients and self.history_path is not None,
                 ))
                 self.process.stdin.write(b"S")
                 try:
@@ -709,6 +805,7 @@ class ServerSupervisor:
                 await asyncio.sleep(0.05)
                 if self.process.returncode is not None:
                     raise RuntimeError(f"MicYou CLI exited during startup (code {self.process.returncode})")
+                self._guardian_task = asyncio.create_task(self._monitor_guardian(self.process))
                 return await self.get_status()
             except (Exception, asyncio.CancelledError) as exc:
                 if not isinstance(exc, asyncio.CancelledError):
@@ -716,12 +813,12 @@ class ServerSupervisor:
                 await self._terminate()
                 raise
 
-    async def _read_stdout(self, proc, *, remember_clients=False):
+    async def _read_stdout(self, proc, stream, *, remember_clients=False):
         pending = bytearray()
         discarding_oversized_line = False
         try:
             while True:
-                chunk = await proc.stdout.read(4096)
+                chunk = await stream.read(4096)
                 if not chunk:
                     break
                 parts = chunk.split(b"\n")
@@ -799,6 +896,7 @@ class ServerSupervisor:
 
     async def _terminate(self):
         proc = self.process
+        unexpected = False
         if proc:
             self._stop_requested |= proc.returncode is None
             proc.stdin.close()
@@ -810,18 +908,61 @@ class ServerSupervisor:
                 raise RuntimeError("MicYou is still stopping; retry after cleanup.") from None
             if proc.returncode and not self._stop_requested:
                 self.error = self.error or f"MicYou CLI exited unexpectedly (code {proc.returncode})"
+                unexpected = True
+        cli_pid, cli_start = self._cli_pid, self._cli_start
         self.process = None
         self._cli_pid = None
         self._cli_start = None
         self._stop_requested = False
         self.mode = None
         self._clear_connection_state()
+        monitor, self._guardian_task = self._guardian_task, None
+        if monitor and not monitor.done():
+            monitor.cancel()
+            await asyncio.gather(monitor, return_exceptions=True)
         reader = self._stdout_task
         self._stdout_task = None
         if reader and not reader.done():
             reader.cancel()
         if reader:
             await asyncio.gather(reader, return_exceptions=True)
+        transport, self._output_transport = self._output_transport, None
+        self._output_reader = None
+        if transport is not None:
+            transport.close()
+        if unexpected and cli_pid and cli_start:
+            if not await asyncio.to_thread(_reap_session, cli_pid, cli_start):
+                self.error = "MicYou did not stop completely after the guardian failed. Reload Decky before retrying."
+
+    async def _monitor_guardian(self, proc):
+        code = await proc.wait()
+        if self.process is not proc or self._stop_requested:
+            return
+        async with self._lock:
+            if self.process is not proc or self._stop_requested:
+                return
+            cli_pid, cli_start = self._cli_pid, self._cli_start
+            self.error = (f"MicYou guardian stopped unexpectedly (code {code})." if code < 0
+                          else f"MicYou CLI exited unexpectedly (code {code})" if code else None)
+            self.process = None
+            self._cli_pid = None
+            self._cli_start = None
+            self.mode = None
+            self._started_listener = None
+            self._clear_connection_state("disconnected")
+            self._guardian_task = None
+            if cli_pid and cli_start:
+                if not await asyncio.to_thread(_reap_session, cli_pid, cli_start):
+                    self.error = "MicYou did not stop completely after the guardian failed. Reload Decky before retrying."
+            reader = self._stdout_task
+            self._stdout_task = None
+            if reader and not reader.done():
+                reader.cancel()
+                await asyncio.gather(reader, return_exceptions=True)
+            transport, self._output_transport = self._output_transport, None
+            self._output_reader = None
+            if transport is not None:
+                transport.close()
 
     async def stop_server(self):
         async with self._lock:

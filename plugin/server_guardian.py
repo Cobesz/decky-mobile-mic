@@ -80,42 +80,34 @@ def _take_lock(runtime, device, inode):
         os.close(directory)
 
 
-def _watch(child):
-    # The CLI (including its Ctrl+C cleanup) must be able to print even after
-    # the backend and its stdout reader die. Relay with bounded buffering;
-    # keep draining locally during shutdown instead of closing the CLI pipe.
-    output = child.stdout.fileno()
-    os.set_blocking(1, False)
-    pending = b""
+def _watch(child, drain_fd):
+    # The CLI's stdout is the backend's pipe, so this guardian can die without
+    # breaking it. Keep a duplicate read end and consume it only while
+    # stopping: that lets MicYou print its cleanup path if the backend dies.
+    if drain_fd is not None:
+        os.set_blocking(drain_fd, False)
     deadline = None
     while os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is None:
         delay = _POLL if deadline is None else min(_POLL, deadline - time.monotonic())
         if delay <= 0:
             break
-        readers = [] if output is None or pending else [output]
+        readers = []
         if deadline is None:
             readers.append(0)
-        ready, writable, _ = select.select(readers, [1] if pending else [], [], delay)
-        stopping = 0 in ready  # The only legal byte was consumed before launching.
-        if not stopping and writable:
+        elif drain_fd is not None:
+            readers.append(drain_fd)
+        ready, _, _ = select.select(readers, [], [], delay)
+        if drain_fd is not None and drain_fd in ready:
             try:
-                pending = pending[os.write(1, pending):]
+                while os.read(drain_fd, 4096):
+                    pass
             except BlockingIOError:
                 pass
-            except BrokenPipeError:
-                stopping = True
-        if stopping:
+        if deadline is None and 0 in ready:  # The only legal byte was consumed before launching.
             # Only the CLI should receive SIGINT; it needs its helpers to
             # finish its own cleanup. It is still our unreaped direct child.
             os.kill(child.pid, signal.SIGINT)
             deadline = time.monotonic() + _GRACE
-            pending = b""
-        if output is not None and output in ready:
-            data = os.read(output, 4096)
-            if not data:
-                output = None
-            elif deadline is None:
-                pending = data
 
 
 def _cleanup(child):
@@ -147,21 +139,45 @@ def _run(runtime, device, inode, command):
     try:
         if os.read(0, 1) != b"S" or select.select([0], [], [], 0)[0]:
             return 1  # Closed/cancelled before launch.
+        write_fd = int(os.environ.pop("DECKY_MICYOU_STDOUT_FD", "-1"))
+        drain_fd = int(os.environ.pop("DECKY_MICYOU_DRAIN_FD", "-1"))
+        try:
+            output = write_fd if write_fd >= 0 and os.fstat(write_fd).st_mode else subprocess.DEVNULL
+        except OSError:
+            output = subprocess.DEVNULL
+        try:
+            drain = drain_fd if drain_fd >= 0 and os.fstat(drain_fd).st_mode else None
+        except OSError:
+            drain = None
         libc = ctypes.CDLL(None, use_errno=True)
         if libc.prctl(36, 1, 0, 0, 0) != 0:  # Linux PR_SET_CHILD_SUBREAPER
             raise OSError(ctypes.get_errno(), "Cannot become MicYou child subreaper")
+        parent = os.getpid()
+
+        def _follow_parent():
+            # PR_SET_PDEATHSIG is inherited across exec. SIGINT lets MicYou
+            # restore audio and remove its sink; the backend reaps helpers
+            # that outlive a guardian killed before that cleanup completes.
+            if (libc.prctl(1, signal.SIGINT, 0, 0, 0) != 0  # PR_SET_PDEATHSIG
+                    or os.getppid() != parent):
+                os._exit(1)
+
         with _audio_label_environment(runtime, os.environ) as env:
             child = subprocess.Popen(command, start_new_session=True, stdin=subprocess.DEVNULL,
-                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
+                                     stdout=output, stderr=subprocess.DEVNULL, env=env,
+                                     preexec_fn=_follow_parent)
+            if output is not subprocess.DEVNULL and write_fd >= 0:
+                os.close(write_fd)
             try:
                 try:
                     os.write(2, f"started {child.pid}\n".encode("ascii"))
                 except BrokenPipeError:
                     pass  # Backend exited during launch; _watch observes EOF.
-                _watch(child)
+                _watch(child, drain)
             finally:
                 code = _cleanup(child)
-                child.stdout.close()
+                if drain is not None and drain_fd >= 0:
+                    os.close(drain_fd)
         return code
     finally:
         os.close(lock)

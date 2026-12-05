@@ -322,6 +322,7 @@ function Content() {
 
     {!running && mode !== null && status?.history_persistence_available && <PanelSectionRow><ToggleField label="Save client history for this session" description="Off by default. Keeps up to 128 most recently seen entries on this device, including connection times and app platform and IP address." checked={rememberClients} disabled={busy} onChange={setRememberClients} /></PanelSectionRow>}
     {!running && serverAction}
+    {!running && <PanelSectionRow><div role="note" style={{ padding: "0 12px 8px", fontSize: "12px", opacity: 0.75 }}>Use only on trusted local networks. Connections are not authenticated.</div></PanelSectionRow>}
     <Diagnostics status={status} busy={busy} error={error} expanded={diagnostics} toggle={() => setDiagnostics(open => !open)} />
     {status && !status.history_persistence_available && <PanelSectionRow><div role="alert" style={{ color: "#ffb4ab", padding: "8px 12px", overflowWrap: "anywhere" }}>{status.history_warning || "Client history storage is unavailable; history changes will not persist."}</div></PanelSectionRow>}
     <PanelSectionRow><div style={{ padding: "8px 12px" }}><b>Client history</b>

@@ -192,8 +192,9 @@ class AudioLabelPipeWire(unittest.TestCase):
             with self.subTest(mode=mode):
                 command = ["/usr/bin/python3", "-I", "-S", "-B", str(ROOT / "plugin/server_guardian.py"),
                            str(runtime), str(info.st_dev), str(info.st_ino), cli, "serve", "--mode", mode, "--quiet"]
-                guardian = subprocess.Popen(command, env=self.env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                            stderr=subprocess.PIPE)
+                guardian = subprocess.Popen(command, env={**self.env, "DECKY_MICYOU_STDOUT_FD": "1",
+                                                             "DECKY_MICYOU_DRAIN_FD": "-1"},
+                                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
                 self.addCleanup(self.reap, guardian)
                 guardian.stdin.write(b"S")
                 guardian.stdin.flush()
@@ -295,7 +296,8 @@ def run_fixture(mode, runtime, how):
         child = subprocess.Popen(["/usr/bin/python3", "-I", "-S", "-B", str(ROOT / "plugin/server_guardian.py"),
                                   runtime, str(stats.st_dev), str(stats.st_ino),
                                   sys.executable, "-B", "-m", "tests.test_audio_label", "cli", runtime, how],
-                                 stdin=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                                 stdin=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                 env={**os.environ, "DECKY_MICYOU_STDOUT_FD": "1", "DECKY_MICYOU_DRAIN_FD": "-1"})
         child.stdin.write(b"S")
         child.stdin.flush()
         sys.stdin.buffer.read(1)

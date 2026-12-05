@@ -4,11 +4,11 @@ Decky Mobile Mic lets you use your phone as a microphone in Game Mode through Mi
 
 ## Install
 
-1. Get `decky-mobile-mic-v0.1.0-alpha.6.zip` and check its SHA-256 against the checksum provided with the build. Do not use GitHub’s automatically generated source ZIP.
+1. Get `decky-mobile-mic-v0.1.0-alpha.7.zip` and check its SHA-256 against the checksum provided with the build. Do not use GitHub’s automatically generated source ZIP.
 2. In Decky settings, enable Developer Mode. Go to **Developer → Install Plugin from ZIP File** and select the ZIP as-is.
 3. While online, open **Decky Mobile Mic**. The plugin downloads and verifies the official MicYou `v2.2.3` AppImage (about 132 MB) and prepares what it needs. Wait for setup to show that MicYou is ready. The plugin does not ask you to use a terminal, install system packages, or download MicYou separately.
 
-The host needs x86-64 Linux, glibc 2.43 or newer, and a working user PipeWire session with the ALSA PipeWire modules and tools. **Ready** means setup and these runtime checks passed; it does not prove that the server, phone, or audio works. This build has not yet been verified on SteamOS or Bazzite hardware.
+The host needs x86-64 Linux, glibc 2.43 or newer, and a working user PipeWire session with the ALSA PipeWire modules and tools. **Ready** means setup and these runtime checks passed; it does not prove that the server, phone, or audio works. SteamOS 3.9 or newer and Bazzite/Fedora 44 or newer are expected to meet the floor; older releases do not. See [compatibility and tested platforms](docs/COMPATIBILITY.md) for the difference between expected and actually tested systems. This build has not yet been verified on SteamOS or Bazzite hardware.
 
 ## Use your phone as a microphone
 

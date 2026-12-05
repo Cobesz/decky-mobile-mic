@@ -128,6 +128,17 @@ class PluginPackageTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'committed regular file'):
                 package.clean_wrapper(self.root, self.commit)
 
+    def test_release_tag_validation_and_provenance(self):
+        for tag in ('v0.1.0-alpha.7', 'v1.2.3', 'v0.1.0-alpha.7.rc.1'):
+            self.assertEqual(package.validate_release_tag(tag), tag)
+        for tag in ('0.1.0-alpha.7', 'v0.1.0 alpha.7', 'v' + 'a' * 64, 'v/../../x'):
+            with self.subTest(tag=tag), self.assertRaisesRegex(ValueError, 'Invalid release tag'):
+                package.validate_release_tag(tag)
+        meta = {**self.meta, 'release_tag': 'v0.1.0-alpha.7'}
+        package.write_plugin(self.zip, self.files, meta)
+        _, archived = self.archive_files(self.zip)
+        self.assertEqual(archived['release_tag'], 'v0.1.0-alpha.7')
+
     def test_relink_cli_from_extracted_zip_uses_only_new_frontend(self):
         package.write_plugin(self.zip, self.files, self.meta)
         with zipfile.ZipFile(self.zip) as archive:

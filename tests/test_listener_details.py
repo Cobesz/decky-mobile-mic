@@ -255,20 +255,21 @@ class ListenerReadinessTests(unittest.IsolatedAsyncioTestCase):
             fixture = NetworkFixture(Path(root))
             link = fixture.link("a", "fd00::8")
             fixture.socket("tcp", "0.0.0.0", 9443)
-            proc = SimpleNamespace(pid=999, returncode=None, stdout=asyncio.StreamReader())
+            proc = SimpleNamespace(pid=999, returncode=None)
+            stream = asyncio.StreamReader()
             supervisor.process, supervisor.mode = proc, "web"
             supervisor._cli_pid, supervisor._cli_start = 123, "1000"
-            reader = asyncio.create_task(supervisor._read_stdout(proc))
+            reader = asyncio.create_task(supervisor._read_stdout(proc, stream))
             try:
                 with (patch.dict("os.environ", {"XDG_CONFIG_HOME": root}),
                       patch("plugin.main.shutil.which", return_value="/usr/bin/ip"),
                       patch("plugin.main.subprocess.run", side_effect=fixture.ip),
                       patch("plugin.main._verified_endpoints", side_effect=fixture.verify)):
-                    proc.stdout.feed_data(b"Server started on port 65535\nWeb server started on port 0\n")
-                    proc.stdout.feed_data(b"Web server started on port 9443")
+                    stream.feed_data(b"Server started on port 65535\nWeb server started on port 0\n")
+                    stream.feed_data(b"Web server started on port 9443")
                     await asyncio.sleep(0)
                     self.assertIsNone(await plugin.get_connection_details("web"))
-                    proc.stdout.feed_data(b"\n")
+                    stream.feed_data(b"\n")
                     await asyncio.sleep(0)
                     self.assertEqual(await plugin.get_connection_details("web"), {"mode": "web", "endpoints": []})
                     for host in ("192.0.2.7", "192.0.2.8"):
@@ -283,7 +284,7 @@ class ListenerReadinessTests(unittest.IsolatedAsyncioTestCase):
                     fixture.identity(started=1001)
                     self.assertIsNone(await plugin.get_connection_details("web"))
             finally:
-                proc.stdout.feed_eof()
+                stream.feed_eof()
                 await asyncio.wait_for(reader, 1)
             self.assertIsNone(await plugin.get_connection_details("web"))
 

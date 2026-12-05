@@ -24,6 +24,7 @@ _LOG = logging.getLogger(__name__)
 _LOCK_PATH = Path(__file__).resolve().parents[1] / "upstream" / "artifact-lock.json"
 _DEPENDENCY_DIR = "micyou-dependency"
 _WEB_FAKE_IP_RANGE = ipaddress.IPv4Network("198.18.0.0/15")
+_NETWORK_READ_ERRORS = (OSError, ValueError, TypeError, IndexError, KeyError, AttributeError, subprocess.SubprocessError)
 
 
 class DependencyLifecycle:
@@ -200,16 +201,22 @@ def _owned_binds(proc_dir, port, protocol):
     return binds
 
 
-def _interface_addresses():
+def _ip_json(*args):
     ip_tool = shutil.which("ip", path="/usr/bin:/usr/sbin:/bin:/sbin")
     if not ip_tool:
-        return []
+        raise FileNotFoundError("iproute2 is unavailable")
+    result = subprocess.run([ip_tool, *args], capture_output=True, check=True, timeout=1, env={"LC_ALL": "C"})
+    records = json.loads(result.stdout)
+    if not isinstance(records, list):
+        raise ValueError("Invalid iproute2 inventory")
+    return records
+
+
+def _interface_addresses():
     # iproute2 can emit {} for each scope-filtered address.
     # Read the complete inventory and apply address-scope filtering here.
-    result = subprocess.run([ip_tool, "-j", "address", "show", "up"],
-                            capture_output=True, check=True, timeout=1, env={"LC_ALL": "C"})
     addresses = []
-    for interface in json.loads(result.stdout):
+    for interface in _ip_json("-j", "address", "show", "up"):
         flags = interface["flags"]
         if "UP" not in flags or "LOWER_UP" not in flags or "DORMANT" in flags or "LOOPBACK" in flags:
             continue
@@ -227,48 +234,112 @@ def _process_start(proc_dir, guardian_pid):
     # The comm field can contain spaces and parentheses. The trailing fields
     # contain PPID (field 4) and start time (field 22), which detects PID reuse.
     fields = (proc_dir / "stat").read_text().rsplit(")", 1)[1].split()
-    return fields[19] if int(fields[1]) == guardian_pid else None
+    return fields[19] if int(fields[1]) == guardian_pid and fields[19].isdigit() else None
 
 
-def _verified_endpoints(pid, mode, port, proc_root=Path("/proc"), *, guardian_pid=None):
+def _is_physical_link(name, sys_root):
+    # Detect device-backed Ethernet (also the link type of ordinary Wi-Fi),
+    # not names or stacked/software links. A guest vNIC can look like hardware.
+    if not isinstance(name, str) or name in ("", ".", "..") or "/" in name:
+        return False
+    try:
+        devices = sys_root.resolve(strict=True) / "devices"
+        link = (sys_root / "class" / "net" / name).resolve(strict=True)
+        device = (link / "device").resolve(strict=True)
+        return (all(p.is_relative_to(devices) and not p.is_relative_to(devices / "virtual")
+                    for p in (link, device))
+                and (link / "type").read_text().strip() == "1"  # ARPHRD_ETHER
+                and int((link / "ifindex").read_text()) == int((link / "iflink").read_text()))
+    except (OSError, ValueError, RuntimeError):
+        return False
+
+
+def _web_route_hints(names):
+    # Query the main IPv4 table, not a destination; no outbound probe. Policy
+    # rules, other tables, and what network the phone is on are unknown.
+    inactive = {"linkdown", "dead", "unresolved"}
+    for route in _ip_json("-j", "-4", "route", "show", "table", "main"):
+        if route.get("type", "unicast") != "unicast" or inactive.intersection(route.get("flags", ())):
+            continue
+        dst = route["dst"]
+        default = dst in ("default", "0.0.0.0/0")
+        if not default and route.get("scope") != "link":
+            continue
+        metric = route.get("metric", 0)
+        if type(metric) is not int or metric < 0:
+            continue
+        network = None if default else ipaddress.IPv4Network(dst)
+        for hop in route.get("nexthops", (route,)):
+            name = hop.get("dev")
+            if name in names and not inactive.intersection(hop.get("flags", ())):
+                yield name, network, metric, route.get("prefsrc")
+
+
+def _web_endpoint(tcp, port, sys_root):
+    wildcard = ipaddress.IPv4Address("0.0.0.0") in tcp  # No inference from ::.
+    # MicYou's Web origin check excludes the proxy fake-IP range.
+    candidates = [(name, addr) for name, addr in _interface_addresses()
+                  if addr.version == 4 and addr not in _WEB_FAKE_IP_RANGE and (addr in tcp or wildcard)]
+    physical = {name for name, _ in candidates if _is_physical_link(name, sys_root)}
+    if not physical:
+        return []
+    routes = list(_web_route_hints(physical))
+
+    def rank(candidate):
+        name, addr = candidate
+        # Default, then on-link, then an assigned address even without a route.
+        # Use the connected route as a secondary hint when defaults tie (e.g.
+        # a default with no explicit prefsrc and several addresses on one NIC).
+        default = min(((0, metric, source != str(addr)) for dev, network, metric, source in routes
+                       if dev == name and network is None), default=(1, 0, False))
+        on_link = min(((0, metric, source != str(addr)) for dev, network, metric, source in routes
+                       if dev == name and network is not None and addr in network), default=(1, 0, False))
+        return (*default, *on_link, int(addr), name)
+
+    name, addr = min((pair for pair in candidates if pair[0] in physical), key=rank)
+    host = str(addr)
+    return [{"host": host, "port": port, "interfaces": [name], "url": f"https://{host}:{port}"}]
+
+
+def _verified_endpoints(pid, mode, port, proc_root=Path("/proc"), *, guardian_pid, child_start, sys_root=Path("/sys")):
+    """None means unverified; [] for Web means the listener is ready without a safe IPv4."""
     proc_dir = proc_root / str(pid)
     try:
-        started = _process_start(proc_dir, guardian_pid) if guardian_pid is not None else None
-        if guardian_pid is not None and not started:
-            return []
-        interfaces = _interface_addresses()
-        if not interfaces:
-            return []
+        if not child_start or _process_start(proc_dir, guardian_pid) != child_start:
+            return None
         tcp = _owned_binds(proc_dir, port, "tcp")
-        udp = _owned_binds(proc_dir, port + 1, "udp") if mode == "wifi" else None
-        if not tcp or (udp is not None and not udp):
-            return []
+        if not tcp:
+            return None
+
+        if mode == "web":
+            try:
+                endpoints = _web_endpoint(tcp, port, sys_root)
+            except _NETWORK_READ_ERRORS:
+                endpoints = []  # Inventory unavailable; never guess an address.
+            # Inspection takes time; recheck the owned binds and process before
+            # asserting readiness, even for the empty response.
+            if _owned_binds(proc_dir, port, "tcp") != tcp or _process_start(proc_dir, guardian_pid) != child_start:
+                return None
+            return endpoints
+
+        udp = _owned_binds(proc_dir, port + 1, "udp")
+        if not udp:
+            return None
 
         def covers(binds, address):
             # Never infer IPv4 coverage from an IPv6 wildcard: it can be v6-only.
             return address in binds or any(b.is_unspecified and b.version == address.version for b in binds)
 
         candidates = {}
-        for name, addr in interfaces:
-            # MicYou v2.2.3's Web origin check excludes this proxy fake-IP range
-            # and does not enumerate IPv4-mapped IPv6 as a LAN origin.
-            if mode == "web" and (addr in _WEB_FAKE_IP_RANGE or getattr(addr, "ipv4_mapped", None)):
-                continue
-            if covers(tcp, addr) and (udp is None or covers(udp, addr)):
+        for name, addr in _interface_addresses():
+            if covers(tcp, addr) and covers(udp, addr):
                 candidates.setdefault(addr, set()).add(name)
-        if guardian_pid is not None and _process_start(proc_dir, guardian_pid) != started:
-            return []
-        endpoints = []
-        for address, names in sorted(candidates.items(), key=lambda item: (item[0].version, int(item[0]))):
-            host = str(address)
-            endpoint = {"host": host, "port": port, "interfaces": sorted(names)}
-            if mode == "web":
-                authority = f"[{host}]" if address.version == 6 else host
-                endpoint["url"] = f"https://{authority}:{port}"
-            endpoints.append(endpoint)
-        return endpoints
-    except (OSError, ValueError, TypeError, IndexError, KeyError, subprocess.SubprocessError):
-        return []
+        if _process_start(proc_dir, guardian_pid) != child_start:
+            return None
+        return [{"host": str(address), "port": port, "interfaces": sorted(names)}
+                for address, names in sorted(candidates.items(), key=lambda item: (item[0].version, int(item[0])))]
+    except _NETWORK_READ_ERRORS:
+        return None
 
 
 class ServerSupervisor:
@@ -295,6 +366,7 @@ class ServerSupervisor:
         self.client_history = self._load_history()
         self.process = None
         self._cli_pid = None
+        self._cli_start = None
         self._stop_requested = False
         self.mode = None
         self.error = None
@@ -630,6 +702,10 @@ class ServerSupervisor:
                 if not ready:
                     raise RuntimeError("Could not start the MicYou server guardian or CLI.")
                 self._cli_pid = int(ready[1])
+                try:
+                    self._cli_start = _process_start(Path("/proc") / str(self._cli_pid), self.process.pid)
+                except _NETWORK_READ_ERRORS:
+                    self._cli_start = None  # The server may run, but cannot advertise an endpoint.
                 await asyncio.sleep(0.05)
                 if self.process.returncode is not None:
                     raise RuntimeError(f"MicYou CLI exited during startup (code {self.process.returncode})")
@@ -736,6 +812,7 @@ class ServerSupervisor:
                 self.error = self.error or f"MicYou CLI exited unexpectedly (code {proc.returncode})"
         self.process = None
         self._cli_pid = None
+        self._cli_start = None
         self._stop_requested = False
         self.mode = None
         self._clear_connection_state()
@@ -771,7 +848,8 @@ class ServerSupervisor:
         mode = self.mode if mode is None else mode
         started = self._started_listener
         cli_pid = self._cli_pid
-        if self._lock.locked() or not started or cli_pid is None or mode != self.mode:
+        cli_start = self._cli_start
+        if self._lock.locked() or not started or cli_pid is None or not cli_start or mode != self.mode:
             return None
         proc, started_mode, started_port = started
         if proc is not self.process or proc.returncode is not None or mode != started_mode:
@@ -780,9 +858,11 @@ class ServerSupervisor:
         # only if their explicit port matches the one announced by the child.
         if port is not None and (type(port) is not int or port != started_port):
             return None
-        endpoints = await asyncio.to_thread(_verified_endpoints, cli_pid, mode, started_port, guardian_pid=proc.pid)
-        if (not endpoints or self._lock.locked() or self._started_listener is not started
-                or self.process is not proc or proc.returncode is not None or self._cli_pid != cli_pid or self.mode != mode):
+        endpoints = await asyncio.to_thread(_verified_endpoints, cli_pid, mode, started_port,
+                                            guardian_pid=proc.pid, child_start=cli_start)
+        if (endpoints is None or (mode == "wifi" and not endpoints) or self._lock.locked()
+                or self._started_listener is not started or self.process is not proc or proc.returncode is not None
+                or self._cli_pid != cli_pid or self._cli_start != cli_start or self.mode != mode):
             return None
         return {"mode": mode, "endpoints": endpoints}
 

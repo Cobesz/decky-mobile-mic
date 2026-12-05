@@ -9,20 +9,28 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from plugin.main import ServerSupervisor, _interface_addresses, _verified_endpoints
+from plugin.main import Plugin, ServerSupervisor, _interface_addresses, _verified_endpoints
 
 
-class ListenerFixture:
+class NetworkFixture:
+    ADDRESS = ["-j", "address", "show", "up"]
+    ROUTE = ["-j", "-4", "route", "show", "table", "main"]
+
     def __init__(self, root):
         self.root = root
         self.proc = root / "123"
+        self.sys = root / "sys"
+        (self.sys / "class/net").mkdir(parents=True)
         (self.proc / "fd").mkdir(parents=True)
         (self.proc / "net").mkdir()
         for protocol in ("tcp", "tcp6", "udp", "udp6"):
             (self.proc / "net" / protocol).write_text("header\n")
         self.inode = 100
+        self.inventory = []
+        self.routes = []
+        self.identity()
 
-    def identity(self, guardian, started=1000):
+    def identity(self, guardian=999, started=1000):
         fields = ["S", str(guardian)] + ["0"] * 17 + [str(started)]
         (self.proc / "stat").write_text("123 (cli ) fixture) " + " ".join(fields))
 
@@ -32,165 +40,265 @@ class ListenerFixture:
         encoded = "".join(f"{int.from_bytes(packed[i:i+4], sys.byteorder):08X}"
                           for i in range(0, len(packed), 4))
         self.inode += 1
+        fd = self.proc / "fd" / str(self.inode)
         if owned:
-            (self.proc / "fd" / str(self.inode)).symlink_to(f"socket:[{self.inode}]")
+            fd.symlink_to(f"socket:[{self.inode}]")
         state = state or ("0A" if protocol == "tcp" else "07")
         table = protocol + ("6" if address.version == 6 else "")
         with (self.proc / "net" / table).open("a") as output:
             output.write(f"0: {encoded}:{port:04X} {'0'*len(encoded)}:0000 {state} "
                          f"00000000:00000000 00:00000000 00000000 1000 0 {self.inode}\n")
+        return fd
+
+    def link(self, name, *addresses, physical=True, device_link=False, iflink=None, kind=1,
+             flags=("UP", "LOWER_UP"), wireless=False):
+        index = len(self.inventory) + 2
+        adapter = self.sys / "devices" / "pci0000:00" / str(index)
+        link = adapter / "net" / name if physical else self.sys / "devices" / "virtual" / "net" / name
+        link.mkdir(parents=True)
+        (self.sys / "class/net" / name).symlink_to(link)
+        (link / "ifindex").write_text(str(index))
+        (link / "iflink").write_text(str(index if iflink is None else iflink))
+        (link / "type").write_text(str(kind))
+        if physical or device_link:
+            adapter.mkdir(parents=True, exist_ok=True)
+            (link / "device").symlink_to(adapter)
+        if wireless:
+            (link / "phy80211").mkdir()
+        record = {"ifname": name, "flags": list(flags), "addr_info": [
+            value if isinstance(value, dict) else {"scope": "global", "local": value} for value in addresses
+        ]}
+        self.inventory.append(record)
+        return record
+
+    def ip(self, argv, **kwargs):
+        # Reject any unexpected command, including a destination lookup/probe.
+        if argv == ["/usr/bin/ip", *self.ADDRESS]:
+            return SimpleNamespace(stdout=json.dumps(self.inventory))
+        if argv == ["/usr/bin/ip", *self.ROUTE]:
+            return SimpleNamespace(stdout=json.dumps(self.routes))
+        raise AssertionError(f"Unexpected command: {argv}")
+
+    def verify(self, pid, mode, port, *, guardian_pid=999, child_start="1000"):
+        return _verified_endpoints(pid, mode, port, self.root, guardian_pid=guardian_pid,
+                                   child_start=child_start, sys_root=self.sys)
 
 
-def addresses(*pairs):
-    return [(f"net{index}", ipaddress.ip_address(address)) for index, address in pairs]
+def endpoint(name, host, port=9443):
+    return {"host": host, "port": port, "url": f"https://{host}:{port}", "interfaces": [name]}
 
 
-class OwnedListenerTests(unittest.TestCase):
+class NetworkTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.fixture = ListenerFixture(Path(tmp.name))
+        self.fixture = NetworkFixture(Path(tmp.name))
+        ip_path = patch("plugin.main.shutil.which", return_value="/usr/bin/ip")
+        ip_command = patch("plugin.main.subprocess.run", side_effect=self.fixture.ip)
+        self.addCleanup(ip_path.stop)
+        self.addCleanup(ip_command.stop)
+        ip_path.start()
+        self.ip_command = ip_command.start()
 
-    def hosts(self, mode, port, *pairs):
-        with patch("plugin.main._interface_addresses", return_value=addresses(*pairs)):
-            return [endpoint["host"] for endpoint in _verified_endpoints(123, mode, port, self.fixture.root)]
+    def web(self):
+        return self.fixture.verify(123, "web", 9443)
 
-    def test_explicit_bind_and_port_are_not_overridden_by_other_interfaces(self):
-        self.fixture.socket("tcp", "192.0.2.7", 9561)
-        self.fixture.socket("udp", "192.0.2.7", 9562)
-        self.fixture.socket("tcp", "198.51.100.8", 9443)
-        self.fixture.socket("tcp", "0.0.0.0", 9561, owned=False)
-        interfaces = ((10, "198.51.100.8"), (20, "192.0.2.7"))
-        self.assertEqual(self.hosts("wifi", 9561, *interfaces), ["192.0.2.7"])
-        self.assertEqual(self.hosts("web", 9443, *interfaces), ["198.51.100.8"])
-        self.assertEqual(self.hosts("web", 8443, *interfaces), [])
-        self.assertEqual(self.hosts("wifi", 9443, *interfaces), [])
-        self.assertEqual(self.hosts("wifi", 9561, interfaces[0]), [])  # Address removed from its interface.
-
-    def test_wildcards_keep_all_verified_choices_without_inferring_dual_stack(self):
-        self.fixture.socket("tcp", "::", 9443)
-        self.assertEqual(self.hosts("web", 9443, (20, "192.0.2.7")), [])
-        self.assertEqual(self.hosts("web", 9443, (20, "fd00::7")), ["fd00::7"])
+    def test_selects_physical_ethernet_and_then_wlan_by_active_default_metric(self):
         self.fixture.socket("tcp", "0.0.0.0", 9443)
-        self.assertEqual(self.hosts("web", 9443, (20, "fd00::7"), (20, "192.0.2.7")), ["192.0.2.7", "fd00::7"])
-        self.assertEqual(self.hosts("web", 9443, (10, "198.51.100.8"), (20, "192.0.2.7")), ["192.0.2.7", "198.51.100.8"])
-        self.assertEqual(self.hosts("web", 9443, (20, "192.0.2.8"), (20, "192.0.2.7")), ["192.0.2.7", "192.0.2.8"])
+        self.fixture.link("a", "192.0.2.7")
+        self.fixture.link("b", "198.51.100.8", wireless=True)
+        eth = {"dst": "default", "dev": "a", "metric": 200}
+        wlan = {"dst": "default", "dev": "b", "metric": 300}
+        self.fixture.routes[:] = [wlan, eth]
+        self.assertEqual(self.web(), [endpoint("a", "192.0.2.7")])
+        wlan["metric"] = 100
+        self.assertEqual(self.web(), [endpoint("b", "198.51.100.8")])
+        wlan["flags"] = ["linkdown"]
+        self.assertEqual(self.web(), [endpoint("a", "192.0.2.7")])
 
-    def test_duplicate_address_is_one_endpoint_with_both_interface_names(self):
+    def test_prefers_route_source_and_uses_stable_tie_breaks(self):
         self.fixture.socket("tcp", "0.0.0.0", 9443)
-        with patch("plugin.main._interface_addresses", return_value=addresses((20, "192.0.2.7"), (10, "192.0.2.7"))):
-            self.assertEqual(_verified_endpoints(123, "web", 9443, self.fixture.root), [{
-                "host": "192.0.2.7", "port": 9443, "url": "https://192.0.2.7:9443", "interfaces": ["net10", "net20"],
-            }])
-
-    def test_web_does_not_offer_proxy_fake_ips_or_ipv4_mapped_ipv6_as_origins(self):
-        self.fixture.socket("tcp", "0.0.0.0", 9443)
-        self.fixture.socket("tcp", "::", 9443)
-        self.assertEqual(self.hosts("web", 9443, (20, "192.0.2.7"), (10, "198.19.0.4"), (11, "::ffff:c000:207")),
-                         ["192.0.2.7"])
-
-    def test_wrong_state_unowned_or_missing_listener_is_not_confirmed(self):
-        self.fixture.socket("tcp", "198.51.100.8", 9443, state="01")
-        self.fixture.socket("tcp", "198.51.100.8", 9443, owned=False)
-        self.assertEqual(self.hosts("web", 9443, (10, "198.51.100.8")), [])
-        self.fixture.socket("tcp", "192.0.2.7", 9561)
-        self.fixture.socket("udp", "198.51.100.8", 9562)
-        self.fixture.socket("udp", "192.0.2.7", 9562, owned=False)
-        self.assertEqual(self.hosts("wifi", 9561, (10, "198.51.100.8"), (20, "192.0.2.7")), [])
-        (self.fixture.proc / "net/tcp").unlink()
-        self.assertEqual(self.hosts("web", 9443, (10, "198.51.100.8")), [])
-
-    def test_listener_must_belong_to_the_guardians_original_child(self):
-        self.fixture.identity(999)
-        self.fixture.socket("tcp", "192.0.2.7", 9443)
-        with patch("plugin.main._interface_addresses", return_value=addresses((20, "192.0.2.7"))):
-            self.assertEqual(_verified_endpoints(123, "web", 9443, self.fixture.root, guardian_pid=998), [])
-            self.assertEqual(_verified_endpoints(123, "web", 9443, self.fixture.root, guardian_pid=999)[0]["host"], "192.0.2.7")
-            with patch("plugin.main._process_start", side_effect=["1000", "1001"]):
-                self.assertEqual(_verified_endpoints(123, "web", 9443, self.fixture.root, guardian_pid=999), [])
-
-    def test_interface_inventory_excludes_unusable_addresses(self):
-        inventory = [
-            {"ifname": "net2", "flags": ["UP"], "addr_info": [{"scope": "global", "local": "192.0.2.3"}]},
-            {"ifname": "net3", "flags": ["UP", "LOWER_UP"], "addr_info": [
-                {"scope": "host", "local": "127.0.0.1"},
-                {"scope": "link", "local": "fe80::a"},
-                {"scope": "global", "local": "fd00::a", "tentative": True},
-                {"scope": "global", "local": "fd00::b", "deprecated": True},
-                {"scope": "global", "local": "192.0.2.7"},
-                {},  # iproute2 can emit this for a filtered link-local address.
-            ]},
+        self.fixture.link("b", "192.0.2.5", "192.0.2.7")
+        self.fixture.link("a", "192.0.2.5")
+        self.fixture.routes[:] = [
+            {"dst": "default", "nexthops": [{"dev": "b"}, {"dev": "a"}], "metric": 5},
+            {"dst": "192.0.2.0/24", "dev": "b", "scope": "link", "prefsrc": "192.0.2.7"},
         ]
-        with patch("plugin.main.shutil.which", return_value="/usr/bin/ip"), patch(
-                "plugin.main.subprocess.run", return_value=SimpleNamespace(stdout=json.dumps(inventory))) as run:
-            self.assertEqual(_interface_addresses(), addresses((3, "192.0.2.7")))
-            self.assertEqual(run.call_args.args[0], ["/usr/bin/ip", "-j", "address", "show", "up"])
+        self.assertEqual(self.web(), [endpoint("b", "192.0.2.7")])
+        self.fixture.routes[0]["prefsrc"] = "192.0.2.5"
+        self.assertEqual(self.web(), [endpoint("b", "192.0.2.5")])
+        self.fixture.routes.clear()
+        for _ in range(2):
+            self.assertEqual(self.web(), [endpoint("a", "192.0.2.5")])
+            self.fixture.inventory.reverse()
+
+    def test_offline_lan_prefers_matching_on_link_route_then_address_only(self):
         self.fixture.socket("tcp", "0.0.0.0", 9443)
-        with patch("plugin.main.shutil.which", return_value="/usr/bin/ip"), patch(
-                "plugin.main.subprocess.run", side_effect=subprocess.TimeoutExpired("ip", 1)):
-            self.assertEqual(_verified_endpoints(123, "web", 9443, self.fixture.root), [])
+        self.fixture.link("a", "192.0.2.7")
+        self.fixture.link("b", "198.51.100.8", "198.51.100.9", wireless=True)
+        self.fixture.routes[:] = [
+            {"dst": "198.51.100.0/24", "dev": "b", "scope": "link", "metric": 100, "prefsrc": "198.51.100.9"},
+            {"dst": "203.0.113.0/24", "dev": "a", "scope": "link"},
+            {"dst": "default", "type": "blackhole"},
+        ]
+        self.assertEqual(self.web(), [endpoint("b", "198.51.100.9")])
+        self.fixture.routes.clear()
+        self.assertEqual(self.web(), [endpoint("a", "192.0.2.7")])
+
+    def test_software_stack_and_vpn_never_win_even_with_better_routes(self):
+        self.fixture.socket("tcp", "0.0.0.0", 9443)
+        # Names deliberately do not identify their underlying link kinds.
+        self.fixture.link("odd0", "10.0.0.8", physical=False, kind=65534)  # VPN
+        self.fixture.link("odd1", "10.0.0.9", physical=False, iflink=123)  # veth
+        self.fixture.link("odd2", "10.0.0.10", physical=False)  # bridge
+        self.fixture.link("odd3", "10.0.0.11", iflink=2)  # stacked VLAN, even if a device link exists
+        self.fixture.link("odd4", "10.0.0.12", physical=False, device_link=True)
+        self.fixture.link("odd5", "127.0.0.1", physical=False, kind=772, flags=("UP", "LOWER_UP", "LOOPBACK"))
+        self.fixture.link("odd6", "10.0.0.13", flags=("UP",))
+        self.fixture.routes[:] = [{"dst": "default", "dev": row["ifname"]} for row in self.fixture.inventory]
+        self.assertEqual(self.web(), [])
+        self.fixture.link("tun-sounding", "192.0.2.7")
+        self.assertEqual(self.web(), [endpoint("tun-sounding", "192.0.2.7")])
+
+    def test_dual_stack_and_unusable_addresses_only_offer_usable_ipv4(self):
+        self.fixture.socket("tcp", "::", 9443)
+        self.fixture.link("a", "192.0.2.7", "fd00::7", "::ffff:c000:207", "198.19.0.4",
+                          {"scope": "host", "local": "127.0.0.1"},
+                          {"scope": "link", "local": "fe80::a"},
+                          {"scope": "global", "local": "10.0.0.1", "tentative": True},
+                          {"scope": "global", "local": "10.0.0.2", "deprecated": True}, {})
+        self.assertEqual(self.web(), [])  # No IPv4 inferred from an IPv6 wildcard.
+        self.fixture.socket("tcp", "0.0.0.0", 9443)
+        self.assertEqual(self.web(), [endpoint("a", "192.0.2.7")])
+        self.fixture.inventory[0]["addr_info"].pop(0)
+        self.assertEqual(self.web(), [])
+
+    def test_explicit_bind_and_port_are_not_overridden(self):
+        self.fixture.link("a", "198.51.100.8")
+        self.fixture.link("b", "192.0.2.7")
+        self.fixture.routes[:] = [{"dst": "default", "dev": "b"}]
+        self.fixture.socket("tcp", "198.51.100.8", 9443)
+        self.fixture.socket("tcp", "0.0.0.0", 9443, owned=False)
+        self.assertEqual(self.web(), [endpoint("a", "198.51.100.8")])
+        self.assertIsNone(self.fixture.verify(123, "web", 8443))
+        self.fixture.inventory.pop(0)
+        self.assertEqual(self.web(), [])
+
+    def test_wrong_state_unowned_or_missing_listener_does_not_read_network(self):
+        self.fixture.socket("tcp", "0.0.0.0", 9443, state="01")
+        self.fixture.socket("tcp", "0.0.0.0", 9443, owned=False)
+        self.assertIsNone(self.web())
+        (self.fixture.proc / "net/tcp").unlink()
+        self.assertIsNone(self.web())
+        self.ip_command.assert_not_called()
+
+    def test_pid_parent_and_start_must_match_before_and_after_inspection(self):
+        self.fixture.socket("tcp", "0.0.0.0", 9443)
+        self.assertIsNone(self.fixture.verify(124, "web", 9443))
+        self.assertIsNone(self.fixture.verify(123, "web", 9443, guardian_pid=998))
+        self.assertIsNone(self.fixture.verify(123, "web", 9443, child_start=None))
+        self.fixture.identity(started=1001)
+        self.assertIsNone(self.web())
+        self.ip_command.assert_not_called()
+        self.fixture.identity()
+        with patch("plugin.main._process_start", side_effect=["1000", "1001"]):
+            self.assertIsNone(self.web())
+
+    def test_listener_disappearing_during_inspection_revokes_readiness(self):
+        fd = self.fixture.socket("tcp", "0.0.0.0", 9443)
+
+        def close_then_read(*args, **kwargs):
+            fd.unlink()
+            return self.fixture.ip(*args, **kwargs)
+
+        self.ip_command.side_effect = close_then_read
+        self.assertIsNone(self.web())
+
+    def test_inventory_errors_never_publish_an_address(self):
+        self.fixture.socket("tcp", "0.0.0.0", 9443)
+        self.ip_command.side_effect = subprocess.TimeoutExpired("ip", 1)
+        self.assertEqual(self.web(), [])
         with patch("plugin.main.shutil.which", return_value=None):
-            self.assertEqual(_verified_endpoints(123, "web", 9443, self.fixture.root), [])
+            self.assertEqual(self.web(), [])
+        self.fixture.link("a", "192.0.2.7")
+        self.fixture.routes[:] = [None]
+        self.ip_command.side_effect = self.fixture.ip
+        self.assertEqual(self.web(), [])
+
+    def test_wifi_keeps_tcp_udp_pairing_multiple_hosts_and_dual_stack(self):
+        self.fixture.link("a", "192.0.2.7", "fd00::7", physical=False)
+        self.fixture.link("b", "192.0.2.7", "198.51.100.8")
+        self.fixture.socket("tcp", "0.0.0.0", 9561)
+        self.fixture.socket("tcp", "::", 9561)
+        self.fixture.socket("udp", "192.0.2.7", 9562, owned=False)
+        self.assertIsNone(self.fixture.verify(123, "wifi", 9561))
+        self.fixture.socket("udp", "198.51.100.8", 9562)
+        self.fixture.socket("udp", "192.0.2.7", 9562)
+        self.fixture.socket("udp", "fd00::7", 9562)
+        self.assertEqual(self.fixture.verify(123, "wifi", 9561), [
+            {"host": "192.0.2.7", "port": 9561, "interfaces": ["a", "b"]},
+            {"host": "198.51.100.8", "port": 9561, "interfaces": ["b"]},
+            {"host": "fd00::7", "port": 9561, "interfaces": ["a"]},
+        ])
+        self.assertEqual(self.ip_command.call_args.args[0], ["/usr/bin/ip", *self.fixture.ADDRESS])
+        self.assertEqual(_interface_addresses()[0], ("a", ipaddress.IPv4Address("192.0.2.7")))
 
 
 class ListenerReadinessTests(unittest.IsolatedAsyncioTestCase):
-    async def test_mode_specific_readiness_config_edits_and_ipv6_url(self):
-        supervisor = ServerSupervisor()
+    async def test_rpc_distinguishes_pending_ready_and_address_changes(self):
+        plugin = Plugin()
+        plugin.supervisor = supervisor = ServerSupervisor()
         with tempfile.TemporaryDirectory() as root:
             config = Path(root) / "micyou/server.json"
             config.parent.mkdir()
-            config.write_text('{"port":9561,"webPort":9443,"bindAddress":"0.0.0.0"}')
-            fixture = ListenerFixture(Path(root))
-            fixture.socket("tcp", "192.0.2.7", 9561)
-            fixture.socket("udp", "192.0.2.7", 9562)
-            fixture.socket("tcp", "fd00::8", 9443)
-            # File has changed since the fixture started; details must ignore it.
             config.write_text('{"port":8554,"webPort":8443,"bindAddress":"127.0.0.1"}')
-            for mode, line, expected in (
-                ("wifi", b"Server started on port 9561", {"host": "192.0.2.7", "port": 9561, "interfaces": ["net10"]}),
-                ("web", b"Web server started on port 9443", {"host": "fd00::8", "port": 9443,
-                                                            "url": "https://[fd00::8]:9443", "interfaces": ["net20"]}),
-            ):
-                with self.subTest(mode=mode):
-                    proc = SimpleNamespace(pid=999, returncode=None, stdout=asyncio.StreamReader())
-                    fixture.identity(proc.pid)
-                    supervisor.process = proc
-                    supervisor._cli_pid = 123
-                    supervisor.mode = mode
-                    reader = asyncio.create_task(supervisor._read_stdout(proc))
-                    try:
-                        other = "web" if mode == "wifi" else "wifi"
-                        proc.stdout.feed_data(b"Server started on port 65535\nWeb server started on port 0\n")
-                        proc.stdout.feed_data(b"Web server started on port 9443\n" if mode == "wifi"
-                                              else b"Server started on port 9561\n")
-                        proc.stdout.feed_data(line[:15])
-                        await asyncio.sleep(0)
-                        self.assertIsNone(await supervisor.get_connection_details(mode))
-                        proc.stdout.feed_data(line[15:] + b"\n")
-                        await asyncio.sleep(0)
-                        with patch.dict("os.environ", {"XDG_CONFIG_HOME": root}), patch(
-                            "plugin.main._interface_addresses", return_value=addresses((10, "192.0.2.7"), (20, "fd00::8"))
-                        ), patch("plugin.main._verified_endpoints", side_effect=lambda *a, **kw: _verified_endpoints(*a, fixture.root, **kw)):
-                            self.assertEqual(await supervisor.get_connection_details(mode), {"mode": mode, "endpoints": [expected]})
-                            self.assertIsNone(await supervisor.get_connection_details(other))
-                            self.assertIsNone(await supervisor.get_connection_details(mode, port=8554))
-                    finally:
-                        proc.stdout.feed_eof()
-                        await asyncio.wait_for(reader, 1)
-                    self.assertIsNone(await supervisor.get_connection_details(mode))
+            fixture = NetworkFixture(Path(root))
+            link = fixture.link("a", "fd00::8")
+            fixture.socket("tcp", "0.0.0.0", 9443)
+            proc = SimpleNamespace(pid=999, returncode=None, stdout=asyncio.StreamReader())
+            supervisor.process, supervisor.mode = proc, "web"
+            supervisor._cli_pid, supervisor._cli_start = 123, "1000"
+            reader = asyncio.create_task(supervisor._read_stdout(proc))
+            try:
+                with (patch.dict("os.environ", {"XDG_CONFIG_HOME": root}),
+                      patch("plugin.main.shutil.which", return_value="/usr/bin/ip"),
+                      patch("plugin.main.subprocess.run", side_effect=fixture.ip),
+                      patch("plugin.main._verified_endpoints", side_effect=fixture.verify)):
+                    proc.stdout.feed_data(b"Server started on port 65535\nWeb server started on port 0\n")
+                    proc.stdout.feed_data(b"Web server started on port 9443")
+                    await asyncio.sleep(0)
+                    self.assertIsNone(await plugin.get_connection_details("web"))
+                    proc.stdout.feed_data(b"\n")
+                    await asyncio.sleep(0)
+                    self.assertEqual(await plugin.get_connection_details("web"), {"mode": "web", "endpoints": []})
+                    for host in ("192.0.2.7", "192.0.2.8"):
+                        link["addr_info"][:] = [{"scope": "global", "local": host}]
+                        self.assertEqual(await plugin.get_connection_details("web"), {
+                            "mode": "web", "endpoints": [endpoint("a", host)],
+                        })
+                    link["addr_info"].clear()
+                    self.assertEqual(await plugin.get_connection_details("web"), {"mode": "web", "endpoints": []})
+                    self.assertIsNone(await plugin.get_connection_details("wifi"))
+                    self.assertIsNone(await plugin.get_connection_details("web", port=8443))
+                    fixture.identity(started=1001)
+                    self.assertIsNone(await plugin.get_connection_details("web"))
+            finally:
+                proc.stdout.feed_eof()
+                await asyncio.wait_for(reader, 1)
+            self.assertIsNone(await plugin.get_connection_details("web"))
 
     async def test_restart_during_inspection_cannot_return_old_address(self):
         supervisor = ServerSupervisor()
         proc = SimpleNamespace(pid=123, returncode=None)
         supervisor.process, supervisor.mode = proc, "web"
-        supervisor._cli_pid = 456
+        supervisor._cli_pid, supervisor._cli_start = 456, "1000"
         supervisor._record_started_listener(proc, "Web server started on port 9443")
         entered, release = asyncio.Event(), asyncio.Event()
 
         async def inspect(_fn, *_args, **_kwargs):
             entered.set()
             await release.wait()
-            return [{"host": "192.0.2.7", "port": 9443, "interfaces": ["net20"], "url": "https://192.0.2.7:9443"}]
+            return [endpoint("a", "192.0.2.7")]
 
         with patch("plugin.main.asyncio.to_thread", side_effect=inspect):
             query = asyncio.create_task(supervisor.get_connection_details("web"))

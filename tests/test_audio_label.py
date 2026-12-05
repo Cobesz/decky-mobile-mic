@@ -3,13 +3,16 @@
 import json
 import os
 import select
+import shutil
 import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from plugin.server_guardian import _audio_label_environment
@@ -19,10 +22,12 @@ ROOT = Path(__file__).resolve().parents[1]
 CAPTURE = '--capture-props={"node.target": "MicYouVirtualSink", "media.class": "Stream/Input/Audio", "stream.capture.sink": true}'
 SOURCE = '--playback-props={"node.name": "MicYouVirtualMic", "node.description": "MicYouVirtualMic", "media.class": "Audio/Source"}'
 MONITOR = '--playback-props={"media.class": "Stream/Output/Audio"}'
+LABEL = "Decky Mobile Mic"
+LABEL_PROPS = dict.fromkeys(("node.description", "node.nick", "media.name"), LABEL)
 
 
 class AudioLabelArguments(unittest.TestCase):
-    def test_only_exact_mic_command_gets_a_new_description(self):
+    def test_only_exact_mic_command_gets_new_labels(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             bin_dir = root / "bin with 'quote"
@@ -46,8 +51,8 @@ class AudioLabelArguments(unittest.TestCase):
                         if args == (CAPTURE, SOURCE):
                             self.assertEqual(result[0], CAPTURE)
                             props = json.loads(result[1].removeprefix("--playback-props="))
-                            self.assertEqual(props, {"node.name": "MicYouVirtualMic", "node.description": "Decky Mobile Mic",
-                                                     "media.class": "Audio/Source"})
+                            self.assertEqual(props, {"node.name": "MicYouVirtualMic", "media.class": "Audio/Source",
+                                                     **LABEL_PROPS})
                         else:
                             self.assertEqual(result, list(args))
             self.assertEqual(list(runtime.iterdir()), [])
@@ -59,6 +64,16 @@ class AudioLabelArguments(unittest.TestCase):
                  patch("plugin.server_guardian.tempfile.TemporaryDirectory", side_effect=PermissionError):
                 with _audio_label_environment(root, parent) as env:
                     self.assertIs(env, parent)
+
+    @unittest.skipUnless(getattr(os, "ST_NOEXEC", 0), "requires ST_NOEXEC")
+    def test_noexec_runtime_does_not_shadow_host_tool(self):
+        parent = {"PATH": "/usr/bin"}
+        with tempfile.TemporaryDirectory() as root:
+            with patch("plugin.server_guardian.shutil.which", return_value="/usr/bin/pw-loopback"), \
+                 patch("plugin.server_guardian.os.statvfs", return_value=SimpleNamespace(f_flag=os.ST_NOEXEC)):
+                with _audio_label_environment(root, parent) as env:
+                    self.assertIs(env, parent)
+                    self.assertEqual(list(Path(root).iterdir()), [])
 
 
 @unittest.skipUnless(os.environ.get("DECKY_ISOLATED_PIPEWIRE_TEST") == "1", "requires isolated PipeWire container")
@@ -94,6 +109,28 @@ class AudioLabelPipeWire(unittest.TestCase):
     def pulse(self):
         return json.loads(self.query("pactl", "--format=json", "list", "sources") or "[]")
 
+    def named_nodes(self, name):
+        return [o for o in self.graph() if o.get("info", {}).get("props", {}).get("node.name") == name]
+
+    def named_sources(self, name):
+        return [s for s in self.pulse() if s["name"] == name]
+
+    def assert_display_properties(self, node, source):
+        props = node["info"]["props"]
+        self.assertEqual({key: props.get(key) for key in LABEL_PROPS}, LABEL_PROPS)
+        self.assertEqual(props["node.name"], "MicYouVirtualMic")
+        self.assertEqual(props["media.class"], "Audio/Source")
+        self.assertNotIn("device.description", props)
+        self.assertNotIn("device.id", props)
+        self.assertEqual(source["description"], LABEL)
+        self.assertEqual(source["properties"]["device.description"], LABEL)
+        self.assertEqual(source["properties"]["node.nick"], LABEL)
+        self.assertEqual(source["properties"]["media.name"], LABEL)
+        self.assertEqual(int(source["properties"]["object.id"]), node["id"])
+        inspect = self.query("wpctl", "inspect", str(node["id"]))
+        for key in LABEL_PROPS:
+            self.assertIn(f'{key} = "{LABEL}"', inspect)
+
     def setUp(self):
         self.assertFalse(Path("/dev/snd").exists(), "Never run this test with access to hardware")
         scratch = tempfile.TemporaryDirectory()
@@ -109,7 +146,7 @@ class AudioLabelPipeWire(unittest.TestCase):
         self.start(["pipewire-pulse"])
         self.wait_for(lambda: self.query("pactl", "info"))
 
-    def test_description_ownership_and_exit_paths(self):
+    def test_label_ownership_and_exit_paths(self):
         # Unrelated source with the old description must never be relabeled, even
         # while there is an alias with the same description it used to have.
         sentinel = self.start(["pw-loopback", CAPTURE, SOURCE.replace('"node.name": "MicYouVirtualMic"',
@@ -118,10 +155,97 @@ class AudioLabelPipeWire(unittest.TestCase):
         sink = self.create_fixture_sink()
         for how in ("stop", "backend SIGKILL", "backend SIGKILL / forced CLI stop"):
             with self.subTest(how=how):
-                result = self.exercise_lifetime(how, sink)
-                print(f"{how}: PipeWire and Pulse description={result!r}; matching ID/name, no surviving source or shim")
+                self.exercise_lifetime(how, sink)
         self.assertIsNone(sentinel.poll())
         self.assertEqual([s["description"] for s in self.pulse() if s["name"] == "isolated-sentinel"], ["MicYouVirtualMic"])
+
+    @unittest.skipUnless(os.environ.get("DECKY_PINNED_MICYOU_APPIMAGE"), "requires the pinned official AppImage")
+    def test_verified_cli_wifi_and_web(self):
+        from plugin import dependency
+
+        self.assertNotEqual(os.geteuid(), 0)
+        self.assertEqual({p.name for p in Path("/sys/class/net").iterdir()}, {"lo"}, "container must use --network none")
+        image = Path(os.environ["DECKY_PINNED_MICYOU_APPIMAGE"])
+
+        class OfflineDependency(dependency.DependencyManager):
+            def _download(self, work, cancelled):
+                # Replace only the HTTPS transfer. Keep production hash checks,
+                # extraction, allowlist, activation and native preflight.
+                with dependency._fd(dependency._IMAGE, dependency._NEW, parent=work) as fd, \
+                     os.fdopen(os.dup(fd), "wb") as out, image.open("rb") as inp:
+                    shutil.copyfileobj(inp, out)
+
+        runtime = self.runtime / "cache"
+        dep = OfflineDependency(runtime, ROOT / "upstream/artifact-lock.json")
+        with patch.dict(os.environ, self.env, clear=True):
+            cli = dep.ensure(lambda _: None, threading.Event()) / "bin/micyou-cli"
+        self.assertEqual(self.query(cli, "--version").strip(), "micyou-cli 2.2.3")
+        original = "isolated-original-default"
+        self.start(["pw-loopback", CAPTURE, SOURCE.replace('"node.name": "MicYouVirtualMic"',
+                                                          f'"node.name": "{original}"')])
+        self.wait_for(lambda: self.named_sources(original))
+        subprocess.run(["pactl", "set-default-source", original], env=self.env, check=True, timeout=2)
+        default = lambda: self.query("pactl", "get-default-source").strip()
+        self.wait_for(lambda: default() == original)
+        info = runtime.stat()
+        for mode in ("wifi", "web"):
+            with self.subTest(mode=mode):
+                command = ["/usr/bin/python3", "-I", "-S", "-B", str(ROOT / "plugin/server_guardian.py"),
+                           str(runtime), str(info.st_dev), str(info.st_ino), cli, "serve", "--mode", mode, "--quiet"]
+                guardian = subprocess.Popen(command, env=self.env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                            stderr=subprocess.PIPE)
+                self.addCleanup(self.reap, guardian)
+                guardian.stdin.write(b"S")
+                guardian.stdin.flush()
+                try:
+                    self.assertTrue(select.select([guardian.stderr], [], [], 5)[0])
+                    started = guardian.stderr.readline()
+                    self.assertRegex(started, rb"^started [0-9]+\n$")
+                    cli_pid = int(started.split()[1])
+                    output = bytearray()
+
+                    def ready():
+                        if select.select([guardian.stdout], [], [], .1)[0]:
+                            output.extend(os.read(guardian.stdout.fileno(), 4096))
+                        return b"Press Ctrl+C to stop" in output
+
+                    self.wait_for(ready)
+                    (node,) = self.wait_for(lambda: self.named_nodes("MicYouVirtualMic"))
+                    (source,) = self.wait_for(lambda: self.named_sources("MicYouVirtualMic"))
+                    self.assert_display_properties(node, source)
+                    self.wait_for(lambda: default() == "MicYouVirtualMic")
+                    (sink,) = self.wait_for(lambda: self.named_nodes("MicYouVirtualSink"))
+                    helper_pid = self.assert_owned_route(node, sink["id"], cli_pid=cli_pid)
+                    self.assertEqual(self.named_sources(original)[0]["description"], "MicYouVirtualMic")
+                finally:
+                    guardian.stdin.close()
+                    guardian.stdin = None
+                    guardian.wait(timeout=8)
+                self.assertEqual(guardian.returncode, 0)
+                self.assertFalse(Path(f"/proc/{helper_pid}").exists())
+                self.wait_for(lambda: not self.named_nodes("MicYouVirtualMic") and not self.named_nodes("MicYouVirtualSink")
+                              and not self.named_sources("MicYouVirtualMic") and default() == original)
+                self.assertFalse(list(runtime.glob(".audio-label-*")))
+
+    def assert_owned_route(self, node, sink, cli_pid=None, helper_pid=None):
+        client_id = node["info"]["props"]["client.id"]
+
+        def linked():
+            objects = self.graph()
+            props = lambda o: o.get("info", {}).get("props", {})
+            (client,) = [o for o in objects if o["id"] == client_id and o["type"] == "PipeWire:Interface:Client"]
+            pid = int(props(client)["pipewire.sec.pid"])
+            if cli_pid is not None:
+                self.assertIn(f"PPid:\t{cli_pid}\n", Path(f"/proc/{pid}/status").read_text())
+            if helper_pid is not None:
+                self.assertEqual(pid, helper_pid)
+            capture = {o["id"] for o in objects if props(o).get("client.id") == client_id
+                       and props(o).get("media.class") == "Stream/Input/Audio"}
+            if any(o["info"].get("output-node-id") == sink and o["info"].get("input-node-id") in capture
+                   for o in objects if o["type"] == "PipeWire:Interface:Link"):
+                return pid
+
+        return self.wait_for(linked)
 
     def create_fixture_sink(self):
         # This sink lives across cases and is test-owned, not guardian-owned.
@@ -140,31 +264,10 @@ class AudioLabelPipeWire(unittest.TestCase):
         self.assertTrue(select.select([backend.stdout], [], [], 5)[0], "fixture never reported loopback PID")
         helper_pid = int(backend.stdout.readline())
 
-        def labeled():
-            objects = self.graph()
-            nodes = [(o, o.get("info", {}).get("props", {})) for o in objects]
-            matches = [(o, p) for o, p in nodes if p.get("node.description") == "Decky Mobile Mic"]
-            pulse = [s for s in self.pulse() if s["name"] == "MicYouVirtualMic"]
-            links = [o["info"] for o in objects if o["type"] == "PipeWire:Interface:Link"]
-            if not matches or not pulse:
-                return False
-            (node, props), = matches
-            (source,) = pulse
-            self.assertEqual(props["node.name"], "MicYouVirtualMic")
-            self.assertEqual(props["media.class"], "Audio/Source")
-            self.assertEqual(source["description"], "Decky Mobile Mic")
-            clients = [p for o, p in nodes if o["id"] == props["client.id"] and o["type"] == "PipeWire:Interface:Client"]
-            (client,) = clients
-            self.assertEqual(int(client["pipewire.sec.pid"]), helper_pid)
-            self.assertEqual(int(source["properties"]["object.id"]), node["id"])
-            capture = [o["id"] for o, p in nodes if p.get("client.id") == props["client.id"]
-                       and p.get("media.class") == "Stream/Input/Audio"]
-            if not any(link.get("output-node-id") == sink and link.get("input-node-id") in capture for link in links):
-                return False
-            self.assertEqual(len([p for _, p in nodes if p.get("node.name") == "MicYouVirtualMic"]), 1)
-            return source["description"]
-
-        description = self.wait_for(labeled)
+        (node,) = self.wait_for(lambda: self.named_nodes("MicYouVirtualMic"))
+        (source,) = self.wait_for(lambda: self.named_sources("MicYouVirtualMic"))
+        self.assert_display_properties(node, source)
+        self.assert_owned_route(node, sink, helper_pid=helper_pid)
         if how == "stop":
             backend.stdin.close()
             backend.stdin = None
@@ -184,7 +287,6 @@ class AudioLabelPipeWire(unittest.TestCase):
                                 for o in graph for p in (o.get("info", {}).get("props", {}),)))
 
         self.wait_for(gone)
-        return description
 
 
 def run_fixture(mode, runtime, how):

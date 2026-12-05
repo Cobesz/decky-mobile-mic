@@ -23,8 +23,11 @@ _LOCK = ".micyou-server.lock"
 # In particular, its optional speaker-monitor loopback must pass through unchanged.
 _CAPTURE = '--capture-props={"node.target": "MicYouVirtualSink", "media.class": "Stream/Input/Audio", "stream.capture.sink": true}'
 _PLAYBACK = '--playback-props={"node.name": "MicYouVirtualMic", "node.description": "MicYouVirtualMic", "media.class": "Audio/Source"}'
+# Describe this source consistently to clients that show a nickname or media
+# name. Keep the node.name used by MicYou for selection and cleanup.
 _LABELED = _PLAYBACK.replace('"node.description": "MicYouVirtualMic"',
-                             '"node.description": "Decky Mobile Mic"')
+                             '"node.description": "Decky Mobile Mic", '
+                             '"node.nick": "Decky Mobile Mic", "media.name": "Decky Mobile Mic"')
 
 
 @contextlib.contextmanager

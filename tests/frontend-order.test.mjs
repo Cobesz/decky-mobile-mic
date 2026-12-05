@@ -2,38 +2,38 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { resolve } from 'node:path';
 import test from 'node:test';
 import ts from 'typescript';
 
 // The archive's frontend source allowlist is index.tsx. Expose its actual helpers
 // in the test compilation only; the Decky bundle keeps its default-only export.
 const source = readFileSync(new URL('../src/index.tsx', import.meta.url), 'utf8');
-const { outputText } = ts.transpileModule(source + '\nexport { createFrontendCoordinator, clientLabel, historyPresence, ConnectionAddresses, endpointKey };', {
+const { outputText } = ts.transpileModule(source + '\nexport { createFrontendCoordinator, clientStatus, historyPresence, ClientIndicator, ConnectionAddresses, Diagnostics, Content };', {
   fileName: 'index.tsx',
   compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2020 },
 });
-const require = createRequire(import.meta.url);
-function loadFrontend(realReact = false) {
+function loadFrontend(realRequire, hooks = {}, rpc = {}) {
   const exports = {};
   new Function('require', 'exports', outputText)(name => {
-    if (name === '@decky/api') return { definePlugin: define => define, callable: () => () => assert.fail('Unexpected Decky RPC') };
+    if (name === '@decky/api') return { definePlugin: define => define, callable: method => rpc[method] ?? (() => assert.fail(`Unexpected Decky RPC: ${method}`)) };
     if (name === '@decky/ui') {
-      return realReact ? { PanelSectionRow: ({ children }) => children, ButtonItem: ({ children }) => children }
-        : { PanelSectionRow: 'row', ButtonItem: 'button' };
+      if (realRequire) return Object.fromEntries(['PanelSectionRow', 'PanelSection', 'ButtonItem', 'ToggleField'].map(key => [key, ({ children }) => children]));
+      return { PanelSectionRow: 'row', PanelSection: 'section', ButtonItem: 'button', ToggleField: 'toggle' };
     }
     if (name === 'react-icons/fa') return {};
-    if (realReact) return require(name);
+    if (realRequire) return realRequire(name);
     if (name === 'react/jsx-runtime') {
       const jsx = (type, props) => ({ type, props });
       return { Fragment: 'fragment', jsx, jsxs: jsx };
     }
     if (name === 'qrcode.react') return { QRCodeSVG: 'qr' };
-    if (name === 'react') return {};
+    if (name === 'react') return hooks;
     assert.fail(`Unexpected import: ${name}`);
   }, exports);
   return exports;
 }
-const { createFrontendCoordinator, clientLabel, historyPresence, ConnectionAddresses, endpointKey } = loadFrontend();
+const { createFrontendCoordinator, clientStatus, historyPresence, ClientIndicator, ConnectionAddresses, Diagnostics } = loadFrontend();
 
 function deferred() {
   let resolve, reject;
@@ -54,7 +54,7 @@ const ready = { phase: 'ready', error: null, retryable: false };
 const setupError = { phase: 'error', error: 'Install failed', retryable: true };
 const row = { key: 'web', client_type: 'web', label: 'Browser clients', online: true, count: 8, alias: '' };
 
-function harness(overrides = {}) {
+function harness(overrides = {}, deadline) {
   let snapshot;
   const frames = [];
   const api = {
@@ -62,8 +62,9 @@ function harness(overrides = {}) {
     getHistory: async () => [], getDependencyStatus: async () => ready,
     retryDependency: async () => assert.fail('Unexpected retry RPC'), ...overrides,
   };
-  const coordinator = createFrontendCoordinator(api, next => { snapshot = next; frames.push(next); });
-  return { ...coordinator, frames, get state() { return snapshot; } };
+  const coordinator = createFrontendCoordinator(api, next => { snapshot = next; frames.push(next); }, deadline);
+  const refresh = () => Promise.all([coordinator.refreshServer(), coordinator.refreshMaintenance()]);
+  return { ...coordinator, refresh, frames, get state() { return snapshot; } };
 }
 
 test('slow pre-start status, history and setup cannot overwrite start; busy rejects duplicate actions', async () => {
@@ -183,11 +184,11 @@ test('details failure removes the address, status failure removes live presence,
   await h.refresh();
   assert.equal(h.state.error, null);
   assert.equal(historyPresence(row, h.state.status), 'Online');
-  assert.equal(clientLabel(h.state.status.connection), '1 browser client connected');
+  assert.equal(clientStatus(h.state.status, false).label, '1 browser client connected');
   const unknown = { ...h.state.status, connection: { ...h.state.status.connection, state: 'unknown' } };
   assert.equal(historyPresence(row, unknown), 'Unknown');
-  assert.equal(clientLabel(unknown.connection), 'Connection unknown');
-  assert.equal(clientLabel({ ...unknown.connection, state: 'connected', count: null }), 'Connection unknown');
+  assert.equal(clientStatus(unknown, false).label, 'Connection unknown');
+  assert.equal(clientStatus({ ...unknown, connection: { ...unknown.connection, state: 'connected', count: null } }, false).label, 'Connection unknown');
 });
 
 test('a valid null endpoint clears a previously verified address without alleging an RPC error', async () => {
@@ -208,78 +209,226 @@ function nodes(tree, type) {
   return [...(tree.type === type ? [tree.props] : []), ...nodes(tree.props?.children, type)];
 }
 
-test('ambiguous Web endpoints are manual choices; stale selections do not survive network, port, or stop changes', async () => {
-  const wifi = endpoint('192.0.2.4'), ethernet = endpoint('fd00::7', 8443, 'eth0');
-  let details = address('web', wifi, ethernet);
+function text(tree) {
+  if (Array.isArray(tree)) return tree.map(text).join('');
+  if (typeof tree === 'string' || typeof tree === 'number') return String(tree);
+  return tree?.props ? text(tree.props.children) : '';
+}
+
+function indicator(status, busy = false) {
+  const tree = ClientIndicator({ status, busy });
+  const live = nodes(tree, 'div').find(props => props.role === 'status');
+  const [dot] = nodes(live.children, 'span');
+  assert.equal(dot['aria-hidden'], 'true');
+  assert.equal(live['aria-atomic'], 'true');
+  assert.match(text(tree), /Connected does not mean audio is audible/);
+  assert.doesNotMatch(text(live.children), /audio is audible/);
+  return [dot.style.color, text(live.children)];
+}
+
+for (const mode of ['wifi', 'web']) {
+  test(`${mode}: waiting, confirmed connection, disconnect and reconnect update the visible indicator`, async () => {
+    const native = { state: 'connected', client_type: 'native', label: 'Phone', ip: 'fd00::7', count: null };
+    const connected = mode === 'wifi' ? { ...status(mode), connection: native } : status(mode, 2);
+    const disconnected = { ...status(mode), connection: { ...status(mode).connection, state: 'disconnected' } };
+    let server = status(mode);
+    const h = harness({ getStatus: async () => server });
+    assert.deepEqual(indicator(null), ['#ff9b94', '●Client: Connection unknown']);
+    const positive = mode === 'wifi' ? 'MicYou app connected' : '2 browser clients connected';
+    for (const [next, color, label] of [
+      [status(mode), '#ffca73', 'Waiting for MicYou connection'], [connected, '#80d89a', positive],
+      [disconnected, '#aeb6bf', mode === 'wifi' ? 'No client connected' : 'No browser clients connected'],
+      [connected, '#80d89a', positive], [status(), '#aeb6bf', 'No client connected'],
+    ]) {
+      server = next;
+      await h.refreshServer();
+      assert.deepEqual(indicator(h.state.status), [color, `●Client: ${label}`]);
+    }
+  });
+}
+
+test('invalid live telemetry, stop in flight, errors, and a fresh mount do not show green', () => {
+  const connected = status('web', 1);
+  for (const count of [0, -1, null, NaN, 0.1, '1']) {
+    const stale = { ...connected, connection: { ...connected.connection, count } };
+    assert.deepEqual(indicator(stale), ['#ff9b94', '●Client: Connection unknown']);
+  }
+  assert.deepEqual(indicator({ ...connected, mode: 'wifi' }), ['#ff9b94', '●Client: Connection unknown']);
+  assert.deepEqual(indicator(connected, true), ['#ffca73', '●Client: Stopping server…']);
+  assert.deepEqual(indicator({ ...status(), status: 'error' }), ['#ff9b94', '●Client: Server error — see Diagnostics']);
+  const { Content, ClientIndicator: FirstRow, Diagnostics: Details } = loadFrontend(undefined, {
+    useState: initial => [initial, assert.fail], useRef: initial => ({ current: initial }), useEffect: () => {},
+  });
+  const rows = Content().props.children;
+  assert.equal(rows[0].type, FirstRow);
+  assert.equal(rows[0].props.status, null);
+  assert.equal(rows.find(child => child?.type === Details).props.expanded, false);
+});
+
+test('technical Diagnostics stay out of the collapsed tree behind a Decky button', () => {
+  let expanded = false;
+  const toggle = () => { expanded = !expanded; };
+  const render = () => Diagnostics({ status: status('web', 1), busy: false, error: 'Address RPC failed', expanded, toggle });
+  const [button] = nodes(render(), 'button');
+  assert.equal(button['aria-expanded'], false);
+  assert.equal(text(render()), 'Show Diagnostics');
+  button.onClick();
+  assert.equal(nodes(render(), 'button')[0]['aria-expanded'], true);
+  assert.match(text(render()), /Hide Diagnostics.*Server process: Running \(web\).*Client telemetry: connected.*Address RPC failed/);
+});
+
+test('mounted status poll runs at 1s independently of 2s address, setup and history maintenance', async t => {
+  const counts = { status: 0, details: 0, history: 0, dependency: 0 };
+  const intervals = new Map();
+  const fakeWindow = {
+    setInterval: (fn, delay) => { intervals.set(delay, fn); return delay; },
+    clearInterval: id => intervals.delete(id),
+  };
+  const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: fakeWindow });
+  t.after(() => previousWindow ? Object.defineProperty(globalThis, 'window', previousWindow) : delete globalThis.window);
+  let cleanup;
+  const { Content } = loadFrontend(undefined, {
+    useState: initial => [initial, () => {}], useRef: initial => ({ current: initial }), useEffect: run => { cleanup = run(); },
+  }, {
+    get_status: async () => { counts.status++; return status('web', 1); },
+    get_connection_details: async () => { counts.details++; return address('web'); },
+    get_client_history: async () => { counts.history++; return []; },
+    get_dependency_status: async () => { counts.dependency++; return ready; },
+  });
+  Content();
+  await tick();
+  assert.deepEqual(counts, { status: 1, details: 1, history: 1, dependency: 1 });
+  await intervals.get(1000)();
+  await intervals.get(1000)();
+  assert.deepEqual(counts, { status: 3, details: 1, history: 1, dependency: 1 });
+  await intervals.get(2000)();
+  assert.deepEqual(counts, { status: 3, details: 2, history: 2, dependency: 2 });
+  cleanup();
+  assert.equal(intervals.size, 0);
+});
+
+test('expired status and address reads clear stale data without piling up RPCs or accepting late results', async () => {
+  const lateStatus = deferred(), lateAddress = deferred();
+  let statuses = 0, addresses = 0;
+  const connected = status('web', 1);
+  const h = harness({
+    getStatus: () => ++statuses === 2 ? lateStatus.promise : Promise.resolve(connected),
+    getDetails: () => ++addresses === 2 ? lateAddress.promise : Promise.resolve(address('web')),
+  }, 10);
+  await h.refresh();
+  assert.deepEqual(indicator(h.state.status), ['#80d89a', '●Client: 1 browser client connected']);
+  const maintenance = h.refreshMaintenance();
+  await new Promise(resolve => setTimeout(resolve, 20));
+  await h.refreshMaintenance();
+  assert.equal(addresses, 2);
+  assert.equal(h.state.details, null);
+  assert.match(h.state.error, /address check timed out/);
+  lateAddress.resolve(address('web', endpoint('192.0.2.7')));
+  await maintenance;
+  assert.equal(h.state.details, null);
+
+  const statusPoll = h.refreshServer();
+  await new Promise(resolve => setTimeout(resolve, 20));
+  await h.refreshServer();
+  assert.equal(statuses, 2);
+  assert.deepEqual(indicator(h.state.status), ['#ff9b94', '●Client: Connection unknown']);
+  assert.equal(h.state.details, null);
+  lateStatus.resolve(connected);
+  await statusPoll;
+  assert.equal(h.state.status, null);
+  await h.refreshServer();
+  assert.deepEqual(indicator(h.state.status), ['#80d89a', '●Client: 1 browser client connected']);
+  assert.deepEqual(h.state.details, address('web'));
+});
+
+test('one verified Web address renders automatically; address, port and stop changes never reuse an old QR', async () => {
+  const first = endpoint('192.0.2.4');
+  let details = address('web', first);
   const h = harness({ getStatus: async () => status('web'), getDetails: async () => details });
   const render = () => h.state.status?.status === 'running' && !h.state.busy && ConnectionAddresses({
-    mode: 'web', ...h.state, selectEndpoint: h.selectEndpoint,
+    mode: 'web', details: h.state.details,
   });
   const qr = () => nodes(render(), 'qr').map(props => props.value);
   await h.refresh();
-  assert.deepEqual(qr(), []);
-  const [chooseWifi, chooseEthernet] = nodes(render(), 'button');
-  assert.equal(chooseWifi.children.props.children[0], wifi.url);
-  assert.equal(chooseEthernet.children.props.children[0], ethernet.url);
-  chooseWifi.onClick();
-  assert.deepEqual(qr(), [wifi.url]);
-  await h.refresh();
-  assert.deepEqual(qr(), [wifi.url]);
+  assert.deepEqual(qr(), [first.url]);
+  assert.deepEqual(nodes(render(), 'button'), []);
 
-  const changedAddress = endpoint('192.0.2.5');
-  details = address('web', changedAddress, ethernet);
+  const changedAddress = endpoint('192.0.2.5', 9443);
+  details = address('web', changedAddress);
   await h.refresh();
-  chooseWifi.onClick(); // A now-stale button cannot select its old address.
-  assert.deepEqual(qr(), []);
-  nodes(render(), 'button')[0].onClick();
   assert.deepEqual(qr(), [changedAddress.url]);
+  assert.doesNotMatch(JSON.stringify(render()), /192\.0\.2\.4/);
 
-  const changedPort = endpoint(changedAddress.host, 9443);
-  details = address('web', changedPort, endpoint(ethernet.host, 9443, 'eth0'));
+  details = { mode: 'web', endpoints: [] };
   await h.refresh();
   assert.deepEqual(qr(), []);
-  nodes(render(), 'button')[1].onClick();
-  assert.deepEqual(qr(), ['https://[fd00::7]:9443']);
+  assert.doesNotMatch(JSON.stringify(render()), /192\.0\.2\.5/);
+  details = address('web', changedAddress);
+  await h.refresh();
+  assert.deepEqual(qr(), [changedAddress.url]);
   const stop = deferred();
   const stopping = h.action(() => stop.promise);
   assert.deepEqual(qr(), []);
   stop.resolve(status());
   await stopping;
   assert.deepEqual(qr(), []);
-  assert.equal(h.state.selectedEndpoint, null);
+  assert.equal(h.state.details, null);
 });
 
-test('sole Web endpoint shows a QR, native Wi-Fi shows only manual host and port', () => {
+test('Web fails closed on absent, ambiguous, IPv6 or inconsistent data; Wi-Fi keeps discovery without lists', () => {
   const wifi = endpoint('192.0.2.4');
   const ipv6 = endpoint('fd00::7');
-  const render = (mode, details) => ConnectionAddresses({ mode, details, selectedEndpoint: null, selectEndpoint: assert.fail });
+  const render = (mode, details) => ConnectionAddresses({ mode, details });
   const [qr] = nodes(render('web', address('web', wifi)), 'qr');
   assert.equal(qr.value, wifi.url);
   assert.equal(qr.marginSize, 4);
-  const manual = render('wifi', address('wifi', wifi, ipv6));
-  assert.deepEqual(nodes(manual, 'qr'), []);
-  assert.match(JSON.stringify(nodes(manual, 'li')), /192\.0\.2\.4.*8443.*\[fd00::7\].*8443/);
-  assert.deepEqual(nodes(render('web', null), 'qr'), []);
+  assert.equal(qr.style.width, '100%');
+  for (const details of [null, { mode: 'web', endpoints: [] }, address('web', wifi, ipv6), address('web', ipv6),
+    address('web', endpoint('192.0.2.256')), address('web', endpoint('192.0.2.4', 65536)),
+    address('web', { ...wifi, url: 'http://192.0.2.4:8443' }), address('web', { ...wifi, url: 'https://192.0.2.4:9443' }),
+    address('wifi', wifi)]) {
+    const tree = render('web', details);
+    assert.deepEqual(nodes(tree, 'qr'), []);
+    assert.deepEqual(nodes(tree, 'button'), []);
+    assert.match(JSON.stringify(tree), /No verified IPv4 address is available/);
+    assert.doesNotMatch(JSON.stringify(tree), /192\.0\.2\.|fd00::7|wlan0/);
+  }
+  const manual = render('wifi', address('wifi', wifi));
+  assert.match(JSON.stringify(manual), /discovery.*Manual host: .*192\.0\.2\.4.*Port: .*8443/);
+  for (const details of [null, address('wifi', ipv6), address('wifi', wifi, ipv6)]) {
+    const tree = render('wifi', details);
+    assert.deepEqual(nodes(tree, 'qr'), []);
+    assert.match(JSON.stringify(tree), /use discovery/);
+    assert.doesNotMatch(JSON.stringify(tree), /Manual host|fd00::7|192\.0\.2\.4|wlan0/);
+  }
 });
 
-// Optical test dependencies are not shipped: React, React DOM and resvg on
-// NODE_PATH, and OpenCV (cv2) in PYTHON. Enable with DECODE_WEB_QR=1.
-test('actual rendered Web SVG has a quiet zone and optically decodes to the exact IPv4 and IPv6 URLs', {
+// Set QR_TEST_ROOT to an isolated npm prefix with react@18.3.1,
+// react-dom@18.3.1, qrcode.react@4.2.0 and @resvg/resvg-js. Set PYTHON to
+// an interpreter with OpenCV (cv2), and enable with env -u PYTHONPATH DECODE_WEB_QR=1.
+test('actual rendered Web SVG has a quiet zone and optically decodes to the exact IPv4 HTTPS URL', {
   skip: process.env.DECODE_WEB_QR !== '1',
 }, () => {
-  const real = loadFrontend(true);
+  assert.ok(process.env.QR_TEST_ROOT, 'Set QR_TEST_ROOT to the isolated npm prefix');
+  const require = createRequire(resolve(process.env.QR_TEST_ROOT, 'package.json'));
+  assert.equal(require('react/package.json').version, '18.3.1');
+  assert.equal(require('react-dom/package.json').version, '18.3.1');
+  const real = loadFrontend(require);
   const { createElement } = require('react');
   const { renderToStaticMarkup } = require('react-dom/server');
   const { Resvg } = require('@resvg/resvg-js');
-  const ipv4 = endpoint('192.0.2.4', 9443), ipv6 = endpoint('2001:db8:abcd:9876:1234:5678:9abc:def0', 65535, 'eth0');
-  for (const chosen of [ipv4, ipv6]) {
+  for (const chosen of [endpoint('192.0.2.4', 9443), endpoint('203.0.113.201', 65535)]) {
     const markup = renderToStaticMarkup(createElement(real.ConnectionAddresses, {
-      mode: 'web', details: address('web', ipv4, ipv6), selectedEndpoint: endpointKey(chosen), selectEndpoint: assert.fail,
+      mode: 'web', details: address('web', chosen),
     }));
-    const [svg] = markup.match(/<svg\b.+?<\/svg>/s);
+    const svgs = markup.match(/<svg\b.+?<\/svg>/gs);
+    assert.equal(svgs?.length, 1);
+    const [svg] = svgs;
+    assert.match(markup.slice(markup.indexOf('</svg>') + 6), new RegExp(`<div>${chosen.url.replaceAll('.', '\\.')}</div>`));
     const [, dimension] = svg.match(/viewBox="0 0 (\d+) \1"/);
-    // Sample at the displayed size and at exactly 8 pixels per QR module.
-    for (const size of [176, Number(dimension) * 8]) {
+    // Sample at the displayed size, a narrow panel width, and 8 pixels per module.
+    for (const size of [176, 128, Number(dimension) * 8]) {
       const png = new Resvg(svg, { fitTo: { mode: 'width', value: size } }).render().asPng();
       const result = spawnSync(process.env.PYTHON || 'python3', ['-c', `
 import sys, cv2, numpy as np

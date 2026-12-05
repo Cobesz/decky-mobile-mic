@@ -11,7 +11,7 @@ type Status = { status: "stopped" | "running" | "error"; mode: Mode | null; erro
 type Endpoint = { host: string; port: number; interfaces: string[] };
 type WebEndpoint = Endpoint & { url: string };
 type Details = { mode: "wifi"; endpoints: Endpoint[] } | { mode: "web"; endpoints: WebEndpoint[] };
-const endpointKey = ({ url, interfaces }: WebEndpoint) => JSON.stringify([url, interfaces]);
+
 type DependencyPhase = "preparing" | "downloading" | "verifying" | "installing" | "ready" | "error" | "closed";
 type DependencyStatus = { phase: DependencyPhase; error: string | null; retryable: boolean };
 const dependencyLabels: Record<DependencyPhase, string> = {
@@ -38,7 +38,6 @@ const rpc = { getStatus, getDetails, getHistory, getDependencyStatus, retryDepen
 type Snapshot = {
   status: Status | null;
   details: Details | null;
-  selectedEndpoint: string | null;
   error: string | null;
   busy: boolean;
   history: HistoryRow[];
@@ -48,12 +47,12 @@ type Snapshot = {
   retrying: boolean;
 };
 const initialSnapshot: Snapshot = {
-  status: null, details: null, selectedEndpoint: null, error: null, busy: false, history: [], historyError: null,
+  status: null, details: null, error: null, busy: false, history: [], historyError: null,
   dependency: null, dependencyError: null, retrying: false,
 };
 
 // Keep this module self-contained: the relinkable wrapper ships this source file.
-function createFrontendCoordinator(api: typeof rpc, publish: (snapshot: Snapshot) => void) {
+function createFrontendCoordinator(api: typeof rpc, publish: (snapshot: Snapshot) => void, readDeadline = 3000) {
   let state = initialSnapshot;
   let active = true;
   const update = (patch: Partial<Snapshot>) => {
@@ -63,14 +62,26 @@ function createFrontendCoordinator(api: typeof rpc, publish: (snapshot: Snapshot
   // A mutation invalidates older reads without having to wait for their RPCs.
   // An old read's finally must not release a newer read's slot.
   const lane = () => {
-    let pending: symbol | undefined;
+    type Ticket = { timer?: ReturnType<typeof setTimeout> };
+    let pending: Ticket | undefined;
     return {
-      invalidate: () => { pending = undefined; },
-      async read(blocked: boolean, work: (current: () => boolean) => Promise<void>) {
+      invalidate: () => { clearTimeout(pending?.timer); pending = undefined; },
+      async read(blocked: boolean, work: (current: () => boolean) => Promise<void>, expire?: () => void) {
         if (!active || blocked || pending) return;
-        const token = pending = Symbol();
-        try { await work(() => active && pending === token); }
-        finally { if (pending === token) pending = undefined; }
+        const token: Ticket = pending = {};
+        let expired = false;
+        const current = () => active && pending === token && !expired;
+        if (expire) token.timer = setTimeout(() => {
+          if (!current()) return;
+          // Ignore late data, but hold the slot until the RPC actually settles.
+          expired = true;
+          expire();
+        }, readDeadline);
+        try { await work(current); }
+        finally {
+          clearTimeout(token.timer);
+          if (pending === token) pending = undefined;
+        }
       },
     };
   };
@@ -96,31 +107,32 @@ function createFrontendCoordinator(api: typeof rpc, publish: (snapshot: Snapshot
     try {
       const next = await api.getDetails(mode);
       if (next && next.mode !== mode) throw new Error("Connection details did not match the running mode.");
-      if (current()) update({ details: next, error: null, selectedEndpoint:
-        next?.mode === "web" && next.endpoints.some(endpoint => endpointKey(endpoint) === state.selectedEndpoint)
-          ? state.selectedEndpoint : null });
+      if (current()) update({ details: next, error: null });
     } catch (e) {
-      if (current()) update({ details: null, selectedEndpoint: null, error: String(e) });
+      if (current()) update({ details: null, error: String(e) });
     }
-  });
+  }, () => update({ details: null, error: "Connection address check timed out." }));
   const applyStatus = (status: Status) => {
     const mode = status.status === "running" ? status.mode : null;
-    const sameMode = mode !== null && state.status?.status === "running" && state.status.mode === mode;
+    const sameMode = !state.busy && mode !== null && state.status?.status === "running" && state.status.mode === mode;
     if (!sameMode) addresses.invalidate();
-    update({ status, busy: false, details: sameMode ? state.details : null,
-      selectedEndpoint: sameMode ? state.selectedEndpoint : null, error: sameMode ? state.error : null });
-    if (mode) void refreshDetails(mode);
+    update({ status, busy: false, details: sameMode ? state.details : null, error: sameMode ? state.error : null });
+    if (mode && !sameMode) void refreshDetails(mode);
   };
   const statusFailed = (e: unknown) => {
     addresses.invalidate();
-    update({ status: null, busy: false, details: null, selectedEndpoint: null, error: String(e) });
+    update({ status: null, busy: false, details: null, error: String(e) });
   };
   const refreshServer = () => server.read(state.busy, async current => {
     try {
       const next = await api.getStatus();
       if (current()) applyStatus(next);
     } catch (e) { if (current()) statusFailed(e); }
-  });
+  }, () => statusFailed("Client status check timed out."));
+  const refreshMaintenance = () => {
+    const mode = !state.busy && state.status?.status === "running" ? state.status.mode : null;
+    return Promise.all([mode ? refreshDetails(mode) : undefined, refreshHistory(), refreshDependency()]);
+  };
 
   const action = async (fn: () => Promise<Status>) => {
     if (!active || state.busy || state.retrying) return;
@@ -128,7 +140,7 @@ function createFrontendCoordinator(api: typeof rpc, publish: (snapshot: Snapshot
     addresses.invalidate();
     history.invalidate();
     dependency.invalidate(); // retryable is conditional on the server not being active
-    update({ busy: true, details: null, selectedEndpoint: null, error: null });
+    update({ busy: true, details: null, error: null });
     try {
       const next = await fn();
       if (active) applyStatus(next);
@@ -158,29 +170,43 @@ function createFrontendCoordinator(api: typeof rpc, publish: (snapshot: Snapshot
     return historyQueue;
   };
   return {
-    refresh: () => Promise.all([refreshServer(), refreshHistory(), refreshDependency()]),
-    action, retrySetup, mutateHistory,
-    selectEndpoint: (key: string) => {
-      if (!state.busy && state.details?.mode === "web" && state.details.endpoints.some(endpoint => endpointKey(endpoint) === key)) {
-        update({ selectedEndpoint: key });
-      }
-    },
-    dispose: () => { active = false; },
+    refreshServer, refreshMaintenance, action, retrySetup, mutateHistory,
+    dispose: () => { active = false; server.invalidate(); addresses.invalidate(); },
   };
 }
 
-function clientLabel(connection: Connection | undefined) {
-  if (!connection || connection.state === "unknown") return "Connection unknown";
-  if (connection.state === "waiting") return "Waiting for MicYou connection";
-  if (connection.client_type === "web") {
-    if (connection.state === "disconnected") return "No browser clients connected";
-    if (!connection.count) return "Connection unknown";
-    return connection.count === 1 ? "1 browser client connected" : `${connection.count} browser clients connected`;
+const clientColors = { disconnected: "#aeb6bf", waiting: "#ffca73", connected: "#80d89a", unknown: "#ff9b94" };
+const hasWebClients = (count: number | null) => count !== null && Number.isSafeInteger(count) && count > 0;
+function clientStatus(status: Status | null, busy: boolean) {
+  if (busy) return { state: "waiting", label: status?.status === "running" ? "Stopping server…" : "Starting server…" } as const;
+  if (status?.status === "error") return { state: "unknown", label: "Server error — see Diagnostics" } as const;
+  if (status?.status === "stopped") return { state: "disconnected", label: "No client connected" } as const;
+  if (status?.status === "running" && (status.mode === "wifi" || status.mode === "web")) {
+    const connection = status.connection;
+    if (connection?.state === "waiting") return { state: "waiting", label: "Waiting for MicYou connection" } as const;
+    if (connection?.state === "disconnected") return { state: "disconnected", label:
+      status.mode === "web" ? "No browser clients connected" : "No client connected" } as const;
+    if (connection?.state === "connected") {
+      if (status.mode === "wifi" && connection.client_type === "native") return { state: "connected", label: "MicYou app connected" } as const;
+      if (status.mode === "web" && connection.client_type === "web" && hasWebClients(connection.count)) return {
+        state: "connected", label: connection.count === 1 ? "1 browser client connected" : `${connection.count} browser clients connected`,
+      } as const;
+    }
   }
-  if (connection.client_type === "native" && connection.state === "connected") {
-    return `${connection.label || "MicYou Mobile"} · ${connection.ip || "IP unavailable"}`;
-  }
-  return "No client connected";
+  return { state: "unknown", label: "Connection unknown" } as const;
+}
+
+const rowText = { padding: "8px 12px", overflowWrap: "anywhere" } as const;
+
+function ClientIndicator({ status, busy }: { status: Status | null; busy: boolean }) {
+  const { state, label } = clientStatus(status, busy);
+  return <PanelSectionRow><div style={rowText}>
+    <div role="status" aria-atomic="true" style={{ display: "flex", alignItems: "baseline", gap: "8px", fontWeight: "bold", fontSize: "16px" }}>
+      <span aria-hidden="true" style={{ color: clientColors[state], flexShrink: 0 }}>●</span>
+      <span>Client: {label}</span>
+    </div>
+    <div style={{ marginTop: "4px" }}>Connected does not mean audio is audible.</div>
+  </div></PanelSectionRow>;
 }
 
 function historyPresence(row: HistoryRow, status: Status | null): "Online" | "Offline" | "Unknown" {
@@ -189,46 +215,55 @@ function historyPresence(row: HistoryRow, status: Status | null): "Online" | "Of
   // History RPCs return stored records independently of the server poll. Use
   // the current status for live presence/count, not the history RPC's flags.
   if (status.status !== "running" || connection.state !== "connected" || connection.client_type !== row.client_type) return "Offline";
-  if (row.client_type === "web") return connection.count ? "Online" : "Unknown";
+  if (row.client_type === "web") return hasWebClients(connection.count) ? "Online" : "Unknown";
   return (row.label ?? null) === connection.label && (row.ip ?? null) === connection.ip ? "Online" : "Offline";
 }
 
-function ConnectionAddresses({ mode, details, selectedEndpoint, selectEndpoint }: {
-  mode: Mode; details: Details | null; selectedEndpoint: string | null; selectEndpoint: (key: string) => void;
-}) {
-  const textStyle = { padding: "8px 12px", overflowWrap: "anywhere" } as const;
-  if (!details?.endpoints.length || details.mode !== mode) return <PanelSectionRow><div role="status" style={textStyle}>
-    No connection address verified yet. {mode === "wifi"
-      ? "Open MicYou on your phone on the same LAN; try discovery or enter the server address and port if you know them."
-      : "If you know the Deck’s address and MicYou Web port, you can enter the HTTPS address in your phone’s browser."}
-  </div></PanelSectionRow>;
-  if (details.mode === "wifi") return <PanelSectionRow><div style={textStyle}>
-    <b>MicYou app / Wi-Fi</b><br />Open MicYou on your phone on the same LAN; discover the server or enter its address and port manually.
-    <ul>{details.endpoints.map(({ host, port, interfaces }) => <li key={host}>
-      {host.includes(":") ? `[${host}]` : host}:{port} ({interfaces.join(", ")})
-    </li>)}</ul>
-  </div></PanelSectionRow>;
+function isIPv4Endpoint({ host, port }: Endpoint) {
+  return /^(?:0|[1-9][0-9]{0,2})(?:\.(?:0|[1-9][0-9]{0,2})){3}$/.test(host) &&
+    host.split(".").every(part => Number(part) <= 255) && Number.isInteger(port) && port > 0 && port <= 65535;
+}
 
-  const { endpoints } = details;
-  const chosen = endpoints.length === 1 ? endpoints[0] : endpoints.find(endpoint => endpointKey(endpoint) === selectedEndpoint);
+function ConnectionAddresses({ mode, details }: { mode: Mode; details: Details | null }) {
+  if (mode === "wifi") {
+    const endpoint = details?.mode === "wifi" && details.endpoints.length === 1 ? details.endpoints[0] : null;
+    return <PanelSectionRow><div style={rowText}>
+      <b>MicYou app / Wi-Fi</b><br />Open MicYou on your phone and use discovery on the same local network.
+      {endpoint && isIPv4Endpoint(endpoint) && <div>Manual host: {endpoint.host}<br />Port: {endpoint.port}</div>}
+    </div></PanelSectionRow>;
+  }
+
+  const endpoint = details?.mode === "web" && details.endpoints.length === 1 ? details.endpoints[0] : null;
+  if (!endpoint || !isIPv4Endpoint(endpoint) || endpoint.url !== `https://${endpoint.host}:${endpoint.port}`) {
+    return <PanelSectionRow><div style={rowText}>
+      <b>Phone browser / Web</b><br />No verified IPv4 address is available for a QR code. Check that the Deck and phone are on the same local network with IPv4, or use MicYou app / Wi-Fi.
+    </div></PanelSectionRow>;
+  }
+  const { url } = endpoint;
+  return <PanelSectionRow><div style={{ ...rowText, textAlign: "center" }}>
+    <b>Phone browser / Web</b><br />Scan with your phone’s camera, or enter the HTTPS address in its browser.
+    <div style={{ margin: "8px auto", width: 176, maxWidth: "100%", lineHeight: 0 }}>
+      <QRCodeSVG value={url} size={176} marginSize={4} level="M" bgColor="#ffffff" fgColor="#000000"
+        style={{ display: "block", width: "100%", height: "auto" }}
+        xmlns="http://www.w3.org/2000/svg" title="QR code for the Web connection" aria-label="QR code for the Web connection" />
+    </div>
+    <div>{url}</div>
+    <div style={{ marginTop: "4px" }}>This QR is not for native MicYou-app pairing.</div>
+  </div></PanelSectionRow>;
+}
+
+function Diagnostics({ status, busy, error, expanded, toggle }: {
+  status: Status | null; busy: boolean; error: string | null; expanded: boolean; toggle: () => void;
+}) {
+  const running = status?.status === "running";
   return <>
-    <PanelSectionRow><div style={textStyle}><b>Browser / Web</b><br />
-      {endpoints.length > 1 ? "Choose the address on your phone’s network to show its QR code, or enter that HTTPS address manually."
-        : "Scan the QR code or enter the HTTPS address in your phone’s browser."}
-    </div></PanelSectionRow>
-    {endpoints.length > 1 && endpoints.map(endpoint => {
-      const key = endpointKey(endpoint);
-      return <PanelSectionRow key={key}><ButtonItem layout="below" onClick={() => selectEndpoint(key)}>
-        <span style={{ overflowWrap: "anywhere" }}>{endpoint.url} ({endpoint.interfaces.join(", ")}){chosen === endpoint ? " ✓" : ""}</span>
-      </ButtonItem></PanelSectionRow>;
-    })}
-    {chosen && <PanelSectionRow><div style={{ ...textStyle, textAlign: "center" }}>
-      {chosen.url}<br />
-      <div style={{ margin: "10px auto", background: "white", display: "inline-block", lineHeight: 0 }}>
-        <QRCodeSVG value={chosen.url} size={176} marginSize={4} level="M" bgColor="#ffffff" fgColor="#000000"
-          xmlns="http://www.w3.org/2000/svg" title={`QR code for browser URL ${chosen.url}`}
-          aria-label={`QR code for browser URL ${chosen.url}`} />
-      </div><br />This QR is not for native MicYou-app pairing.
+    <PanelSectionRow><ButtonItem layout="below" aria-expanded={expanded} onClick={toggle}>
+      {expanded ? "Hide Diagnostics" : "Show Diagnostics"}
+    </ButtonItem></PanelSectionRow>
+    {expanded && <PanelSectionRow><div style={rowText}>
+      <div>Server process: {busy ? running ? "Stopping…" : "Starting…" : !status ? "Unknown" : running ? "Running" : status.status === "error" ? "Error" : "Stopped"}{running && !busy && status.mode ? ` (${status.mode})` : ""}.</div>
+      {running && !busy && <div>Client telemetry: {status.connection?.state ?? "unknown"}.</div>}
+      {(error || status?.error) && <div role="alert" style={{ color: "#ffb4ab" }}>{error || status?.error}</div>}
     </div></PanelSectionRow>}
   </>;
 }
@@ -237,17 +272,25 @@ function Content() {
   const [mode, setMode] = useState<Mode | null>(null);
   const [trustedNetwork, setTrustedNetwork] = useState(false);
   const [rememberClients, setRememberClients] = useState(false);
+  const [diagnostics, setDiagnostics] = useState(false);
   const [snapshot, setSnapshot] = useState(initialSnapshot);
-  const { status, details, selectedEndpoint, error, busy, history, historyError, dependency, dependencyError, retrying } = snapshot;
+  const { status, details, error, busy, history, historyError, dependency, dependencyError, retrying } = snapshot;
   const controller = useRef<ReturnType<typeof createFrontendCoordinator> | null>(null);
 
   useEffect(() => {
     const session = controller.current = createFrontendCoordinator(rpc, setSnapshot);
-    const { refresh } = session;
+    const { refreshServer, refreshMaintenance } = session;
     setSnapshot(initialSnapshot);
-    void refresh();
-    const timer = window.setInterval(refresh, 2000);
-    return () => { session.dispose(); controller.current = null; window.clearInterval(timer); };
+    void refreshServer();
+    void refreshMaintenance();
+    const statusTimer = window.setInterval(refreshServer, 1000);
+    const maintenanceTimer = window.setInterval(refreshMaintenance, 2000);
+    return () => {
+      session.dispose();
+      controller.current = null;
+      window.clearInterval(statusTimer);
+      window.clearInterval(maintenanceTimer);
+    };
   }, []);
 
   const running = status?.status === "running";
@@ -270,8 +313,8 @@ function Content() {
     void action(() => startServer(mode, saveHistory));
   };
   const connection = status?.connection;
-  const connectionLabel = clientLabel(connection);
   return <PanelSection title="Decky Mobile Mic">
+    <ClientIndicator status={status} busy={busy} />
     <PanelSectionRow><div role="status" style={{ padding: "8px 12px" }}>{retrying ? "Requesting MicYou setup…" : dependency ? dependencyLabels[dependency.phase] : "Checking MicYou setup…"}</div></PanelSectionRow>
     {(dependencyError || dependency?.error) && <PanelSectionRow><div role="alert" style={{ color: "#ffb4ab", padding: "8px 12px", overflowWrap: "anywhere" }}>{dependencyError || dependency?.error}</div></PanelSectionRow>}
     {!running && dependency?.phase === "error" && dependency.retryable && <PanelSectionRow><ButtonItem layout="below" disabled={!status || busy || retrying} onClick={() => void controller.current?.retrySetup()}>Retry MicYou setup</ButtonItem></PanelSectionRow>}
@@ -284,10 +327,8 @@ function Content() {
     {!running && mode !== null && <PanelSectionRow><ToggleField label="I am on a trusted network" checked={trustedNetwork} disabled={busy} onChange={setTrustedNetwork} /></PanelSectionRow>}
     {!running && mode !== null && status?.history_persistence_available && <PanelSectionRow><ToggleField label="Save client history for this session" description="Off by default. Keeps up to 128 most recently seen entries on this device, including connection times and app platform and IP address." checked={rememberClients} disabled={busy} onChange={setRememberClients} /></PanelSectionRow>}
     <PanelSectionRow><ButtonItem layout="below" disabled={!status || busy || (!running && (!dependencyReady || mode === null || !trustedNetwork))} onClick={toggleServer}>{busy ? "Please wait…" : running ? "Stop server" : !status ? "Server status unavailable" : !dependencyReady ? "MicYou setup required" : mode === null ? "Select a connection mode" : `Start ${mode === "wifi" ? "Wi-Fi" : "Web"}`}</ButtonItem></PanelSectionRow>
-    <PanelSectionRow><div role="status" style={{ padding: "8px 12px", lineHeight: 1.4 }}>Server process: {busy ? running ? "Stopping…" : "Starting…" : !status ? "Unknown" : running ? "Running" : status.status === "error" ? "Error" : "Stopped"}{running && !busy && status.mode ? ` (${status.mode})` : ""}.</div></PanelSectionRow>
-    <PanelSectionRow><div role="status" style={{ padding: "8px 12px", lineHeight: 1.4 }}>Client: {running && !busy ? connectionLabel : !status || busy ? "Connection unknown" : "Not available while server is stopped"}. Connected does not mean audio is audible.</div></PanelSectionRow>
-    {running && !busy && status.mode && <ConnectionAddresses mode={status.mode} details={details} selectedEndpoint={selectedEndpoint}
-      selectEndpoint={key => controller.current?.selectEndpoint(key)} />}
+    {running && !busy && status.mode && <ConnectionAddresses mode={status.mode} details={details} />}
+    <Diagnostics status={status} busy={busy} error={error} expanded={diagnostics} toggle={() => setDiagnostics(open => !open)} />
     {status && !status.history_persistence_available && <PanelSectionRow><div role="alert" style={{ color: "#ffb4ab", padding: "8px 12px", overflowWrap: "anywhere" }}>{status.history_warning || "Client history storage is unavailable; history changes will not persist."}</div></PanelSectionRow>}
     <PanelSectionRow><div style={{ padding: "8px 12px" }}><b>Client history</b>
       {history.map(row => {
@@ -307,7 +348,6 @@ function Content() {
       <div>If saving is on for this session, clearing history does not turn it off. New activity may be saved.</div>
       {historyError && <div role="alert" style={{ color: "#ffb4ab", overflowWrap: "anywhere" }}>{historyError}</div>}
     </div></PanelSectionRow>
-    {(error || status?.error) && <PanelSectionRow><div role="alert" style={{ color: "#ffb4ab", padding: "8px 12px", overflowWrap: "anywhere" }}>{error || status?.error}</div></PanelSectionRow>}
   </PanelSection>;
 }
 export default definePlugin(() => ({ name: "Decky Mobile Mic", titleView: <>Decky Mobile Mic</>, content: <Content />, icon: <FaMicrophone /> }));

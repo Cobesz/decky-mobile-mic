@@ -14,7 +14,7 @@
 
 Requires x86-64 Linux, Decky Loader, glibc 2.43 or newer, and a working PipeWire audio session. See the [user guide](USER-GUIDE.md) for runtime details.
 
-1. In [GitHub Releases](https://github.com/Cobesz/decky-mobile-mic/releases), download `decky-mobile-mic-v0.1.0-alpha.3.zip` under **Assets**. Don’t use GitHub’s **Source code (zip)**.
+1. In [GitHub Releases](https://github.com/Cobesz/decky-mobile-mic/releases), download `decky-mobile-mic-v0.1.0-alpha.4.zip` under **Assets**. Don’t use GitHub’s **Source code (zip)**.
 2. In [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader), enable **Developer Mode**, then choose **Settings → Developer → Install Plugin from ZIP File**. Select the ZIP without extracting it.
 3. Open **Decky Mobile Mic** while online. The plugin downloads and verifies the required MicYou files automatically. Wait until it’s ready before starting the microphone server.
 
@@ -26,8 +26,8 @@ Put both devices on the same trusted local network. In Decky Mobile Mic, choose 
 
 | Mode | On your phone |
 | --- | --- |
-| **MicYou app / Wi-Fi** | Open the MicYou app and connect using the address and port shown in Decky. |
-| **Phone browser / Web** | Scan the QR code or enter the HTTPS address in your mobile browser. If Decky lists several addresses, choose the one on your phone’s network. |
+| **MicYou app / Wi-Fi** | Open the MicYou app and find the server on the same local network. You can also enter the address and port if Decky shows them. |
+| **Phone browser / Web** | Start the server, then scan the QR code or enter the HTTPS address below it. Decky chooses a local IPv4 address automatically. |
 
 Select **Decky Mobile Mic** in the receiving app if it appears, then use that app’s input test. The app may show the original name `MicYouVirtualMic` instead. A connection indicator alone doesn’t confirm that audio is reaching the app. Select **Stop** in Decky when you’re done. See the [user guide](USER-GUIDE.md) for troubleshooting.
 

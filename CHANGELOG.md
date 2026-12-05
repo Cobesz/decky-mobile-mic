@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.1.0-alpha.4
+
+- Start Web mode to get a QR code and manual HTTPS address automatically, without picking from a list of network addresses.
+- Show a prominent connection status in both modes. **Connected** confirms a phone connection, not that the receiving app can hear it.
+
 ## v0.1.0-alpha.3
 
 - Restore the Web QR code when a verified address is available. If more than one address is verified, choose the one on the phone’s network. The HTTPS address stays available for manual entry.

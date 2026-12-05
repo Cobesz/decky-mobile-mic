@@ -4,7 +4,7 @@ Decky Mobile Mic lets you use your phone as a microphone in Game Mode through Mi
 
 ## Install
 
-1. Get `decky-mobile-mic-v0.1.0-alpha.3.zip` and check its SHA-256 against the checksum provided with the build. Do not use GitHub’s automatically generated source ZIP.
+1. Get `decky-mobile-mic-v0.1.0-alpha.4.zip` and check its SHA-256 against the checksum provided with the build. Do not use GitHub’s automatically generated source ZIP.
 2. In Decky settings, enable Developer Mode. Go to **Developer → Install Plugin from ZIP File** and select the ZIP as-is.
 3. While online, open **Decky Mobile Mic**. The plugin downloads and verifies the official MicYou `v2.2.3` AppImage (about 132 MB) and prepares what it needs. Wait for setup to show that MicYou is ready. The plugin does not ask you to use a terminal, install system packages, or download MicYou separately.
 
@@ -15,8 +15,8 @@ The host needs x86-64 Linux, glibc 2.43 or newer, and a working user PipeWire se
 Use only a trusted local network. MicYou can listen on multiple network interfaces, and anyone who can reach the server could send audio. Neither mode authenticates phones, and **MicYou app / Wi-Fi** audio is unencrypted. Don’t use a guest or public network, or forward the server’s port to the internet.
 
 1. Connect the phone and host to the same trusted network. In the plugin, choose **MicYou app / Wi-Fi** or **Phone browser / Web**, confirm **I am on a trusted network**, and start the server.
-2. **MicYou app / Wi-Fi:** Open MicYou on your phone and look for the server, or enter the host and port shown in Decky. **Phone browser / Web:** Open the HTTPS address shown in Decky or scan its QR code. If several addresses are listed, select the one on your phone’s network to show its QR code, or enter that address manually. The QR code opens the page; it isn’t a pairing secret. Web uses a self-signed certificate. Check that the address belongs to your host; if your browser blocks it or you can’t verify the address, don’t bypass the warning. Allow microphone access only for the page you meant to open.
-3. In the receiving app, select **Decky Mobile Mic** and use the app’s input test. Some apps may show the technical name `MicYouVirtualMic` instead. A connected phone does not mean the app can hear you.
+2. **MicYou app / Wi-Fi:** Open MicYou on your phone and look for the server, or enter the host and port if Decky shows them. **Phone browser / Web:** Scan the QR code once it appears, or enter the HTTPS address below it. Decky picks a local IPv4 address automatically. The QR code opens the page; it isn’t a pairing secret. Web uses a self-signed certificate. Check that the address belongs to your host; if your browser blocks it or you can’t verify the address, don’t bypass the warning. Allow microphone access only for the page you meant to open.
+3. When Decky shows **Connected**, select **Decky Mobile Mic** in the receiving app and use its input test. Some apps may show the technical name `MicYouVirtualMic` instead. **Connected** confirms the phone connection, not that the app can hear you.
 4. Choose **Stop server** when you’re done. If you used Web mode, close its tab and remove any saved microphone permission you no longer want.
 
 ### Client history
@@ -27,7 +27,7 @@ Use only a trusted local network. MicYou can listen on multiple network interfac
 
 - **Setup didn’t finish:** Check that you’re online and use **Retry MicYou setup** if it appears. The plugin can’t use an unavailable or changed upstream download. Don’t substitute an unofficial copy or bypass verification.
 - **The server won’t start:** If Decky reports an incompatible library, don’t replace system libraries to work around it. See the [alpha build details](docs/ALPHA.md) for requirements.
-- **The phone won’t connect:** Check the selected mode and network. Decky hides the QR code when it cannot verify an address or needs you to pick between verified addresses. In Wi-Fi mode, try server discovery on the same trusted network. Don’t open internet-facing ports to work around this.
+- **The phone won’t connect:** Check the selected mode and make sure both devices are on the same trusted network. In Web mode, the QR needs an eligible IPv4 address on a wired or wireless connection; IPv6-only and virtual interfaces are not selected. If wired and wireless connections lead to different networks, put your phone on the same network as the host’s preferred connection. In Wi-Fi mode, try server discovery. Don’t open internet-facing ports to work around this.
 - **Connected, but no sound:** Check the phone’s microphone permission and the receiving app’s selected input. MicYou can change the default input; if an abrupt shutdown leaves it changed, restore it in the system’s sound settings.
 
 ### Upgrade or roll back with a ZIP

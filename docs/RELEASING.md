@@ -11,7 +11,7 @@ From the wrapper checkout, with the upstream checkouts next to it:
 ```sh
 python3 scripts/package-plugin.py --source-commit "$(git rev-parse HEAD)" \
   --decky-api-source ../loader-api --micyou-source ../MicYou \
-  --output ../decky-mobile-mic-v0.1.0-alpha.2.zip
+  --output ../decky-mobile-mic-v0.1.0-alpha.3.zip
 ```
 
 The packager installs locked frontend dependencies and builds from the committed sources. It does not create a tag or publish anything. For another version, update `package.json` first and match the ZIP filename and release tag to it. Don’t replace a published ZIP in place.

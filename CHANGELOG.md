@@ -1,0 +1,10 @@
+# Changelog
+
+## v0.1.0-alpha.3
+
+- Restore the Web QR code when a verified address is available. If more than one address is verified, choose the one on the phone’s network. The HTTPS address stays available for manual entry.
+- Show **Decky Mobile Mic** as the virtual microphone’s display name where supported. The internal `MicYouVirtualMic` name and MicYou’s audio routing are unchanged.
+
+## v0.1.0-alpha.2
+
+- Private test build with automatic MicYou setup, Wi-Fi and browser modes, per-session history opt-in, and server cleanup on Decky backend exit.

@@ -14,7 +14,7 @@
 
 Requires x86-64 Linux, Decky Loader, glibc 2.43 or newer, and a working PipeWire audio session. See the [user guide](USER-GUIDE.md) for runtime details.
 
-1. In [GitHub Releases](https://github.com/Cobesz/decky-mobile-mic/releases), download `decky-mobile-mic-v0.1.0-alpha.4.zip` under **Assets**. Don’t use GitHub’s **Source code (zip)**.
+1. In [GitHub Releases](https://github.com/Cobesz/decky-mobile-mic/releases), download `decky-mobile-mic-v0.1.0-alpha.5.zip` under **Assets**. Don’t use GitHub’s **Source code (zip)**.
 2. In [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader), enable **Developer Mode**, then choose **Settings → Developer → Install Plugin from ZIP File**. Select the ZIP without extracting it.
 3. Open **Decky Mobile Mic** while online. The plugin downloads and verifies the required MicYou files automatically. Wait until it’s ready before starting the microphone server.
 

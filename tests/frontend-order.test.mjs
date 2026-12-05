@@ -277,6 +277,55 @@ test('technical Diagnostics stay out of the collapsed tree behind a Decky button
   assert.match(text(render()), /Hide Diagnostics.*Server process: Running \(web\).*Client telemetry: connected.*Address RPC failed/);
 });
 
+test('both modes start after selection alone; setup and optional history still gate only their own actions', async t => {
+  const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: { setInterval: () => 1, clearInterval: () => {} } });
+  t.after(() => previousWindow ? Object.defineProperty(globalThis, 'window', previousWindow) : delete globalThis.window);
+  for (const [mode, label, startLabel] of [['wifi', 'MicYou app / Wi-Fi', 'Start Wi-Fi'], ['web', 'Phone browser / Web', 'Start Web']]) {
+    let cursor = 0, mount = true, cleanup, running = null, setup = { ...ready, phase: 'preparing' };
+    const state = [], ref = { current: null }, calls = [];
+    const { Content } = loadFrontend(undefined, {
+      useState: initial => {
+        const i = cursor++;
+        if (mount) state[i] = initial;
+        return [state[i], next => { state[i] = typeof next === 'function' ? next(state[i]) : next; }];
+      },
+      useRef: () => ref,
+      useEffect: run => { if (mount) cleanup = run(); },
+    }, {
+      get_status: async () => status(running), get_connection_details: async () => address(mode),
+      get_client_history: async () => [], get_dependency_status: async () => setup,
+      start_server: async (...args) => { calls.push(args); running = mode; return status(mode); },
+      stop_server: async () => { running = null; return status(); },
+    });
+    const render = () => { cursor = 0; const tree = Content(); mount = false; return tree; };
+    const button = (tree, label) => nodes(tree, 'button').find(props => text(props.children) === label);
+    try {
+      render(); await tick();
+      button(render(), label).onClick();
+      const preparing = button(render(), 'MicYou setup required');
+      assert.equal(preparing.disabled, true);
+      preparing.onClick(); // Handler must also reject the action.
+      assert.deepEqual(calls, []);
+      setup = ready; await ref.current.refreshMaintenance();
+      const chosen = render();
+      const toggles = nodes(chosen, 'toggle');
+      assert.deepEqual(toggles.map(({ label, checked }) => [label, checked]), [['Save client history for this session', false]]);
+      assert.doesNotMatch(text(chosen), /trusted network|authenticate phones/i);
+      const start = button(chosen, startLabel);
+      assert.equal(start.disabled, false);
+      start.onClick(); await tick();
+      assert.deepEqual(calls, [[mode, false]]);
+      button(render(), 'Stop server').onClick(); await tick();
+      nodes(render(), 'toggle')[0].onChange(true);
+      button(render(), startLabel).onClick(); await tick();
+      button(render(), 'Stop server').onClick(); await tick();
+      assert.deepEqual(calls, [[mode, false], [mode, true]]);
+      assert.equal(nodes(render(), 'toggle')[0].checked, false);
+    } finally { cleanup(); }
+  }
+});
+
 test('mounted status poll runs at 1s independently of 2s address, setup and history maintenance', async t => {
   const counts = { status: 0, details: 0, history: 0, dependency: 0 };
   const intervals = new Map();

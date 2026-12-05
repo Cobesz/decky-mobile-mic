@@ -133,12 +133,11 @@ class SessionPrivacyTests(unittest.IsolatedAsyncioTestCase):
 
 
 class SessionPrivacyUiContractTests(unittest.TestCase):
-    def test_ui_defaults_to_no_consent_and_no_recording_and_keeps_stop_available(self):
+    def test_ui_defaults_to_no_history_and_keeps_stop_available(self):
         source = (Path(__file__).parents[1] / "src" / "index.tsx").read_text(encoding="utf-8")
-        self.assertIn("[trustedNetwork, setTrustedNetwork] = useState(false)", source)
+
         self.assertIn("[rememberClients, setRememberClients] = useState(false)", source)
         handler = source.split("const toggleServer =", 1)[1].split("const connection =", 1)[0]
-        self.assertLess(handler.index("action(stopServer)"), handler.index("if (!mode || !trustedNetwork) return"))
-        self.assertLess(handler.index("setTrustedNetwork(false)"), handler.index("startServer(mode, saveHistory)"))
+        self.assertLess(handler.index("action(stopServer)"), handler.index("if (!mode) return"))
         self.assertLess(handler.index("setRememberClients(false)"), handler.index("startServer(mode, saveHistory)"))
         self.assertIn("rememberClients && status.history_persistence_available", handler)

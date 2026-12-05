@@ -269,7 +269,7 @@ function Diagnostics({ status, busy, error, expanded, toggle }: {
 
 function Content() {
   const [mode, setMode] = useState<Mode | null>(null);
-  const [trustedNetwork, setTrustedNetwork] = useState(false);
+
   const [rememberClients, setRememberClients] = useState(false);
   const [diagnostics, setDiagnostics] = useState(false);
   const [snapshot, setSnapshot] = useState(initialSnapshot);
@@ -294,10 +294,8 @@ function Content() {
 
   const running = status?.status === "running";
   const dependencyReady = dependency?.phase === "ready" && !retrying;
-  const activeMode = running ? status.mode : mode;
   const chooseMode = (next: Mode) => {
     setMode(next);
-    setTrustedNetwork(false);
     setRememberClients(false);
   };
   const toggleServer = () => {
@@ -305,14 +303,13 @@ function Content() {
     if (!action || busy || !status) return;
     if (running) { void action(stopServer); return; }
     if (!dependencyReady) return;
-    if (!mode || !trustedNetwork) return;
+    if (!mode) return;
     const saveHistory = rememberClients && status.history_persistence_available;
-    setTrustedNetwork(false);
     setRememberClients(false);
     void action(() => startServer(mode, saveHistory));
   };
   const connection = status?.connection;
-  const serverAction = <PanelSectionRow><ButtonItem layout="below" disabled={!status || busy || (!running && (!dependencyReady || mode === null || !trustedNetwork))} onClick={toggleServer}>{busy ? "Please wait…" : running ? "Stop server" : !status ? "Server status unavailable" : !dependencyReady ? "MicYou setup required" : mode === null ? "Select a connection mode" : `Start ${mode === "wifi" ? "Wi-Fi" : "Web"}`}</ButtonItem></PanelSectionRow>;
+  const serverAction = <PanelSectionRow><ButtonItem layout="below" disabled={!status || busy || (!running && (!dependencyReady || mode === null))} onClick={toggleServer}>{busy ? "Please wait…" : running ? "Stop server" : !status ? "Server status unavailable" : !dependencyReady ? "MicYou setup required" : mode === null ? "Select a connection mode" : `Start ${mode === "wifi" ? "Wi-Fi" : "Web"}`}</ButtonItem></PanelSectionRow>;
   return <PanelSection title="Decky Mobile Mic">
     <ClientIndicator status={status} busy={busy} checking={!status && !error} />
     {running && serverAction}
@@ -322,11 +319,7 @@ function Content() {
     {!running && dependency?.phase === "error" && dependency.retryable && <PanelSectionRow><ButtonItem layout="below" disabled={!status || busy || retrying} onClick={() => void controller.current?.retrySetup()}>Retry MicYou setup</ButtonItem></PanelSectionRow>}
     <PanelSectionRow><ButtonItem layout="below" disabled={busy || running} onClick={() => chooseMode("wifi")}>MicYou app / Wi-Fi{mode === "wifi" ? " ✓" : ""}</ButtonItem></PanelSectionRow>
     <PanelSectionRow><ButtonItem layout="below" disabled={busy || running} onClick={() => chooseMode("web")}>Phone browser / Web{mode === "web" ? " ✓" : ""}</ButtonItem></PanelSectionRow>
-    <PanelSectionRow><div style={{ padding: "8px 12px" }}>
-      {activeMode === "wifi" ? "Wi-Fi audio is not encrypted. MicYou does not authenticate phones." : activeMode === "web" ? "Web uses HTTPS with a self-signed certificate. HTTPS and the QR code do not authenticate phones." : "MicYou does not authenticate phones in either mode."}{" "}
-      MicYou advertises the server on the local network and may listen on multiple network interfaces. Anyone who can reach the server could send audio. Use only on a trusted network, do not expose it to the internet, and stop it when finished.
-    </div></PanelSectionRow>
-    {!running && mode !== null && <PanelSectionRow><ToggleField label="I am on a trusted network" checked={trustedNetwork} disabled={busy} onChange={setTrustedNetwork} /></PanelSectionRow>}
+
     {!running && mode !== null && status?.history_persistence_available && <PanelSectionRow><ToggleField label="Save client history for this session" description="Off by default. Keeps up to 128 most recently seen entries on this device, including connection times and app platform and IP address." checked={rememberClients} disabled={busy} onChange={setRememberClients} /></PanelSectionRow>}
     {!running && serverAction}
     <Diagnostics status={status} busy={busy} error={error} expanded={diagnostics} toggle={() => setDiagnostics(open => !open)} />

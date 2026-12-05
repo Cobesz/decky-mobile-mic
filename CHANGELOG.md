@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.1.0-alpha.5
+
+- Start either connection mode directly after choosing it. The network safety guidance remains in the docs; server binding and client access are unchanged.
+
 ## v0.1.0-alpha.4
 
 - Start Web mode to get a QR code and manual HTTPS address automatically, without picking from a list of network addresses.

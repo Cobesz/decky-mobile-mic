@@ -4,7 +4,7 @@ Decky Mobile Mic lets you use your phone as a microphone in Game Mode through Mi
 
 ## Install
 
-1. Get `decky-mobile-mic-v0.1.0-alpha.4.zip` and check its SHA-256 against the checksum provided with the build. Do not use GitHub’s automatically generated source ZIP.
+1. Get `decky-mobile-mic-v0.1.0-alpha.5.zip` and check its SHA-256 against the checksum provided with the build. Do not use GitHub’s automatically generated source ZIP.
 2. In Decky settings, enable Developer Mode. Go to **Developer → Install Plugin from ZIP File** and select the ZIP as-is.
 3. While online, open **Decky Mobile Mic**. The plugin downloads and verifies the official MicYou `v2.2.3` AppImage (about 132 MB) and prepares what it needs. Wait for setup to show that MicYou is ready. The plugin does not ask you to use a terminal, install system packages, or download MicYou separately.
 
@@ -12,12 +12,14 @@ The host needs x86-64 Linux, glibc 2.43 or newer, and a working user PipeWire se
 
 ## Use your phone as a microphone
 
-Use only a trusted local network. MicYou can listen on multiple network interfaces, and anyone who can reach the server could send audio. Neither mode authenticates phones, and **MicYou app / Wi-Fi** audio is unencrypted. Don’t use a guest or public network, or forward the server’s port to the internet.
-
-1. Connect the phone and host to the same trusted network. In the plugin, choose **MicYou app / Wi-Fi** or **Phone browser / Web**, confirm **I am on a trusted network**, and start the server.
+1. With both devices on the same local network, choose **MicYou app / Wi-Fi** or **Phone browser / Web** in Decky, then choose **Start**.
 2. **MicYou app / Wi-Fi:** Open MicYou on your phone and look for the server, or enter the host and port if Decky shows them. **Phone browser / Web:** Scan the QR code once it appears, or enter the HTTPS address below it. Decky picks a local IPv4 address automatically. The QR code opens the page; it isn’t a pairing secret. Web uses a self-signed certificate. Check that the address belongs to your host; if your browser blocks it or you can’t verify the address, don’t bypass the warning. Allow microphone access only for the page you meant to open.
 3. When Decky shows **Connected**, select **Decky Mobile Mic** in the receiving app and use its input test. Some apps may show the technical name `MicYouVirtualMic` instead. **Connected** confirms the phone connection, not that the app can hear you.
 4. Choose **Stop server** when you’re done. If you used Web mode, close its tab and remove any saved microphone permission you no longer want.
+
+### Network safety
+
+Use only a trusted local network. Decky chooses one address to show in the Web QR, but this does not limit where MicYou listens. MicYou can listen on multiple interfaces and advertise on the local network. Neither mode authenticates phones: anyone who can reach the service could send audio. **MicYou app / Wi-Fi** audio is unencrypted. Do not use guest or public networks, open firewall ports for internet access, or forward the server’s port. Start only when needed and stop when finished.
 
 ### Client history
 

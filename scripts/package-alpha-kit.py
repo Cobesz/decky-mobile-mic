@@ -19,7 +19,7 @@ DECKY_SOURCE_COMMIT = 'd1b7f16070777a0ada939cbacd3606eeba0574f5'  # npm 1.1.3 gi
 PNPM_VERSION = '10.34.9'  # Same frozen-install tool as CI.
 KIT_INPUTS = ('.gitleaks.toml', 'main.py', 'plugin/main.py', 'plugin.json', 'package.json', 'dist/index.js', 'dist/index.js.map',
               'THIRD_PARTY_NOTICES.md', 'pnpm-lock.yaml', 'rollup.config.js', 'tsconfig.json', 'src/index.tsx',
-              'README.md', 'USER-GUIDE.md', 'CONTRIBUTING.md', 'SECURITY.md', 'docs/ALPHA.md', 'docs/RELEASING.md',
+              'README.md', 'docs/user-guide.md', 'CONTRIBUTING.md', 'SECURITY.md', 'docs/development.md', 'docs/releasing.md',
               'scripts/ci-run-python-tests.sh', 'upstream/artifact-lock.json',
               'scripts/assemble-alpha.py', 'scripts/package-alpha-kit.py', 'scripts/package-developer-zip.py',
               'tests/test_alpha_package.py', 'tests/test_entrypoint.py', 'tests/test_package_builder.py',
@@ -113,7 +113,7 @@ def build(root, decky_source, micyou_source, output, preview):
     files['KIT-SOURCE.json'] = json.dumps(meta, indent=2, sort_keys=True).encode() + b'\n'
     files['START-HERE.txt'] = (b'PRIVATE PREVIEW - NOT FOR DISTRIBUTION\n\n' if preview else b'') + (
         b'This is an assembly kit, not a Decky installation ZIP.\n'
-        b'Open docs/ALPHA.md, download separately from MicYou, and assemble locally.\n'
+        b'Legacy developer tool only. Use scripts/package-plugin.py for the current plugin ZIP; see docs/development.md.\n'
     )
     assembly.write_zip(output, {f'{KIT}/{path}': (payload, 0o644) for path, payload in files.items()})
 

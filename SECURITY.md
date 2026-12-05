@@ -12,4 +12,4 @@ In your private report, include the affected plugin version or commit, connectio
 
 Report issues with the plugin, its package, or how it sets up or runs MicYou. If you aren’t sure whether the problem is in the plugin or upstream MicYou, say so. Use the public bug form for ordinary connection and audio problems.
 
-MicYou doesn’t authenticate phones, and app/Wi-Fi traffic is unencrypted. Use either mode only on a trusted local network and don’t forward the server’s port. See the [user guide](USER-GUIDE.md#use-your-phone-as-a-microphone).
+MicYou doesn’t authenticate phones, and app/Wi-Fi traffic is unencrypted. Use either mode only on a trusted local network and don’t forward the server’s port. See the [user guide](docs/user-guide.md#privacy-and-safety).

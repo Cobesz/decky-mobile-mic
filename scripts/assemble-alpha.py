@@ -25,7 +25,7 @@ NATIVE = {
 }
 WRAPPER = ('main.py', 'plugin/main.py', 'plugin.json', 'package.json',
            'dist/index.js', 'dist/index.js.map', 'THIRD_PARTY_NOTICES.md', 'KIT-SOURCE.json',
-           'docs/ALPHA.md', 'USER-GUIDE.md')
+           'docs/development.md', 'docs/user-guide.md')
 NOTICES = ('decky-api-LGPL-2.1.txt', 'decky-template-BSD-3-Clause.txt', 'font-awesome-5.txt',
            'nayuki-qrcodegen-MIT.txt', 'qrcode-react-ISC.txt', 'react-icons-MIT.txt', 'micyou-v2.2.3.txt')
 
@@ -94,7 +94,7 @@ def assemble(root, image, output):
     entries = {f'{PLUGIN}/{name}': (checked_file(root, name).read_bytes(), 0o644) for name in wrapper_paths}
     require(image.is_file() and image.stat().st_size == asset['bytes'], 'Not the pinned AppImage (incorrect size)')
     tool = shutil.which('unsquashfs')
-    require(tool is not None, 'unsquashfs is required (squashfs-tools); see docs/ALPHA.md')
+    require(tool is not None, 'unsquashfs is required (squashfs-tools); see docs/development.md')
     with tempfile.TemporaryDirectory(prefix='micyou-alpha-') as tmp:
         staged, extracted = Path(tmp) / 'image', Path(tmp) / 'appdir'
         shutil.copyfile(image, staged)

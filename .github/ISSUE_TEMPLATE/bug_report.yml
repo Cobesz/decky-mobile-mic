@@ -1,37 +1,37 @@
 name: Bug report
-description: Report a problem with Decky Mobile Mic.
+description: Report a setup, connection or audio problem.
 body:
   - type: markdown
     attributes:
       value: |
-        Search existing issues first. Do not report suspected vulnerabilities here; see the repository's [security policy](https://github.com/Cobesz/decky-mobile-mic/security/policy).
+        Search existing issues first. For vulnerabilities use the [security policy](https://github.com/Cobesz/decky-mobile-mic/security/policy).
+        Do not share QR codes, local addresses, connection history, recordings or sensitive logs.
   - type: textarea
-    id: environment
+    id: versions
     attributes:
-      label: Environment
-      description: Include the plugin version or build, Decky Loader version, and SteamOS/Bazzite version. If relevant, include the phone OS and MicYou app or browser version.
+      label: OS, Decky Loader and plugin versions
+      description: Include phone/client or browser version if relevant.
     validations:
       required: true
   - type: dropdown
     id: mode
     attributes:
-      label: Connection mode
+      label: Connection method
       options:
         - MicYou app / Wi-Fi
         - Phone browser / Web
-        - Both
-        - Not applicable or unsure
+        - Both or not yet connected
     validations:
       required: true
   - type: textarea
-    id: behavior
+    id: problem
     attributes:
-      label: Steps, expected result, and actual result
-      description: Tell us what you did and what happened. If relevant, say whether setup finished, the server started, the phone connected, and the receiving app heard audio.
+      label: What happened, and what did you expect?
+      description: Give steps. Say separately whether setup, startup, connection and audible input worked.
     validations:
       required: true
   - type: textarea
-    id: diagnostics
+    id: logs
     attributes:
-      label: Optional redacted diagnostics
-      description: Share only relevant excerpts or screenshots. Remove credentials, IP addresses, device names, private URLs and QR codes. Do not attach recordings or client history.
+      label: Optional sanitized diagnostics
+      description: Relevant excerpts only. Remove credentials, IPs, phone names, private URLs and QR codes. No history or recordings.

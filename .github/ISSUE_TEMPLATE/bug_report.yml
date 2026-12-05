@@ -27,11 +27,11 @@ body:
     id: behavior
     attributes:
       label: Steps, expected result, and actual result
-      description: List the steps to reproduce the problem. If relevant, say whether the server started, the client connected, and audio was audible, separately.
+      description: Tell us what you did and what happened. If relevant, say whether setup finished, the server started, the phone connected, and the receiving app heard audio.
     validations:
       required: true
   - type: textarea
     id: diagnostics
     attributes:
       label: Optional redacted diagnostics
-      description: Share only relevant excerpts or screenshots. Remove credentials, IP addresses, device names, URLs that expose network details, and QR codes. Do not attach audio recordings.
+      description: Share only relevant excerpts or screenshots. Remove credentials, IP addresses, device names, private URLs and QR codes. Do not attach recordings or client history.

@@ -1,9 +1,9 @@
 ## What changed and why?
 
-<!-- Link any related issue. Note changes to network exposure, audio routing, or bundled files. -->
+<!-- Link any related issue. Mention changes to network exposure, audio routing or MicYou setup. -->
 
-## Verification
+## What did you test?
 
-<!-- List checks run and their results, and what was not tested. If tested on a device, include the OS, Decky Loader version, plugin build, and connection mode. Report server startup, client connection, and audible audio separately. -->
+<!-- List the checks you ran and anything you didn't test. For a device test, include the OS, Decky Loader version, plugin build and connection mode. Say separately whether the server started, the phone connected and audio was audible. -->
 
-- [ ] I removed sensitive information from logs and screenshots and did not attach audio or generated binaries.
+- [ ] I removed private details from logs and screenshots and did not attach recordings, client history or generated binaries.

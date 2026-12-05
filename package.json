@@ -1,6 +1,6 @@
 {
   "name": "decky-mobile-mic",
-  "version": "0.1.0-alpha.1",
+  "version": "0.1.0-alpha.7",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -32,7 +32,8 @@
       "brace-expansion@1": "1.1.21",
       "brace-expansion@2": "2.1.7",
       "minimatch@3": "3.1.4",
-      "minimatch@9": "9.0.7",
+      "@rollup/plugin-commonjs@26.0.3>glob": "14.0.7",
+      "glob@14.0.7>minimatch": "11.0.10",
       "picomatch@2": "2.3.2",
       "picomatch@4": "4.0.4",
       "cross-spawn@7": "7.1.0"

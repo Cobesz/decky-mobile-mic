@@ -3,16 +3,27 @@ import importlib.util
 from pathlib import Path
 import sys
 
-# Decky aliases its own decky_loader.plugin as sys.modules['plugin']; load
-# our backend by file path under a private name to avoid that collision.
-_BACKEND_PATH = Path(__file__).resolve().parent / "plugin" / "main.py"
-_BACKEND_NAME = "_micyou_decky_backend"
-_SPEC = importlib.util.spec_from_file_location(_BACKEND_NAME, _BACKEND_PATH)
-if _SPEC is None or _SPEC.loader is None:
-    raise ImportError(f"Cannot load MicYou backend from {_BACKEND_PATH}")
-_BACKEND = importlib.util.module_from_spec(_SPEC)
-sys.modules[_BACKEND_NAME] = _BACKEND
-_SPEC.loader.exec_module(_BACKEND)
-Plugin = _BACKEND.Plugin
+# Decky owns sys.modules['plugin']. Load only files from this package, under
+# private names, not from Decky's namespace or via a sys.path search.
+_BACKEND_DIR = Path(__file__).resolve().parent / "plugin"
+
+
+def _load_local(name, filename):
+    path = _BACKEND_DIR / filename
+    spec = importlib.util.spec_from_file_location(name, path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"Cannot load MicYou module from {path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    try:
+        spec.loader.exec_module(module)
+    except BaseException:
+        sys.modules.pop(name, None)
+        raise
+    return module
+
+
+_load_local("_micyou_decky_dependency", "dependency.py")
+Plugin = _load_local("_micyou_decky_backend", "main.py").Plugin
 
 __all__ = ["Plugin"]

@@ -2,14 +2,14 @@
 
 ## Report a vulnerability
 
-Do not post vulnerability details, proof-of-concept material, or sensitive logs in public issues or pull requests.
+Do not put vulnerability details or proof-of-concept material in an issue or pull request. If the repository is public and has GitHub private vulnerability reporting enabled, use **Security and quality → Report a vulnerability**.
 
-On GitHub, open this repository’s **Security and quality** tab and choose **Report a vulnerability** if the button is available. If it is not available, open a public issue asking for a private reporting channel. Keep that request generic: do not include the affected component, symptoms, or any technical details. Wait for a private channel before sharing the report.
+If that option isn’t available, ask a maintainer you can already contact for a private channel. If you must use an issue for that request, say only that you’re asking for a private security contact. Don’t name the affected component, describe symptoms, or attach anything. Wait for a private channel before sharing details.
 
-In the private report, include the affected plugin version or commit, connection mode (Wi-Fi or Web), OS and Decky Loader versions, a short description of the impact, and enough information for maintainers to assess the issue. Redact credentials, IP addresses, device names, QR codes, and personal data. Do not send audio recordings.
+In your private report, include the affected plugin version or commit, connection mode if relevant, OS, Decky Loader version and the impact. Include only the details needed to assess it. Redact credentials, IP addresses, device names and QR codes; don’t send recordings or client history.
 
-## Scope and known limitations
+## What to report
 
-Report concerns involving the wrapper, its packaging, or how it starts and configures the bundled MicYou CLI. If you are unsure whether the problem originates in Decky Mobile Mic or upstream MicYou, say so in the private report.
+Report issues with the plugin, its package, or how it sets up or runs MicYou. If you aren’t sure whether the problem is in the plugin or upstream MicYou, say so. Use the public bug form for ordinary connection and audio problems.
 
-Native Wi-Fi mode uses MicYou’s LAN service; this wrapper adds no authentication or encryption to it. Use it only on a trusted local network. Do not expose it to the internet or forward its port. Use the public bug form for ordinary connection and audio troubleshooting, not for suspected vulnerabilities.
+MicYou doesn’t authenticate phones, and app/Wi-Fi traffic is unencrypted. Use either mode only on a trusted local network and don’t forward the server’s port. See the [user guide](USER-GUIDE.md#use-your-phone-as-a-microphone).

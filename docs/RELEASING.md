@@ -1,22 +1,39 @@
 # Releases
 
-Publish the wrapper source, an installable ZIP and a Decky Store submission as separate decisions. Passing CI does not authorize distribution of an upstream binary, and a GitHub release does not confer Decky Store approval.
+The release ZIP is built by CI from a reviewed tag. Do not upload a locally built ZIP as the release artifact. Local packaging is for development verification only.
 
-## Maintainer checklist
+## CI release pipeline
 
-1. Review the intended public repository surface: source, commit authors, history, branches, tags, issues, pull requests, releases and Actions logs. Do not copy private pilot records or logs into a public release.
-2. Confirm wrapper and third-party rights before tagging. For any ZIP containing upstream code, confirm the applicable notices and source obligations for the exact distributed bytes. If that cannot be established, do not upload the binary ZIP.
-3. Bump `package.json` using Semantic Versioning and use a matching `vMAJOR.MINOR.PATCH` tag, with `-alpha.N` or `-beta.N` for pre-releases. Build from the reviewed clean commit with frozen dependencies. Do not reuse a version or replace a published ZIP in place.
-4. Check the packaged manifest, root directory, executable mode, explicit file list and provenance. Record the ZIP's SHA-256 separately and verify it after downloading the exact candidate. Keep `micyou-decky` as the ZIP root unless an explicit compatibility migration is planned.
-5. Test the exact final package on the platforms claimed. Record installation, process lifecycle, phone connection and audible audio separately. Verify settings preservation during an upgrade and that stopping the server terminates its listener. Do not retain raw audio or personal network details in public evidence.
-6. Confirm a private vulnerability reporting channel works and the user guide has no private URLs. After explicit publication approval, verify anonymous access to the release and checksum before adding direct download links. Keep store instructions out of the installation guide until the listing exists.
+1. Update `package.json` and the release notes.
+2. Commit the reviewed changes and merge them to `main`.
+3. Create the lightweight `v0.1.0-alpha.7` tag on the exact release commit and push the tag.
+4. The `CI` workflow checks that the tag equals `v` plus `package.json` and that the tag points at the checked-out commit.
+5. CI builds and verifies the ZIP, writes `SHA256SUMS` and `CI-PROVENANCE.json`, and uploads the ZIP with both files as the `decky-mobile-mic-v0.1.0-alpha.7` artifact.
+6. Download that CI artifact. Verify its `SHA256SUMS` and `CI-PROVENANCE.json`, and check that `SOURCE.json` contains the tag, wrapper commit and artifact lock.
+7. Upload only those validated bytes to the private GitHub release draft.
 
-## Release note template
+## Build the ZIP locally for verification
 
-**Decky Mobile Mic, experimental preview**
+Use a clean checkout at the reviewed commit, Node.js `24.23.0`, pnpm `10.34.9` and Python 3. Have local Git checkouts of Decky `loader-api` with the `v1.1.3` tag and MicYou with the locked `v2.2.3` tag. The MicYou checkout supplies only the license text; the packager doesn’t download the AppImage.
 
-- Start and stop MicYou's existing microphone server from Game Mode. Connect using the MicYou app over native Wi-Fi or open the Web client with the displayed HTTPS QR code.
-- Server process and client connection are shown separately. Native history is stored locally; browser status is aggregate.
-- Use only a trusted LAN. Do not expose the microphone server to the internet. This wrapper adds no transport authentication or encryption; Web HTTPS and microphone permission are handled by MicYou and the browser.
-- Include the exact tested OS/Decky/phone combinations, the package checksum and any unverified paths. Do not infer native audio, iOS compatibility or game support from a connected indicator.
-- Do not advertise a downloadable ZIP or Decky Store availability until it is independently verified.
+From the wrapper checkout, with the upstream checkouts next to it:
+
+```sh
+python3 scripts/package-plugin.py --source-commit "$(git rev-parse HEAD)" \
+  --decky-api-source ../loader-api --micyou-source ../MicYou \
+  --output ../decky-mobile-mic-v0.1.0-alpha.7.zip
+```
+
+The packager installs locked frontend dependencies and builds from the committed sources. It does not create a tag or publish anything. A local ZIP is for checking the contents; the release artifact must come from CI. For another version, update `package.json` first and match the ZIP filename and release tag to it. Don’t replace a published ZIP in place.
+
+## Before publishing
+
+- Check that the ZIP has one `micyou-decky` root and that its files match `SOURCE.json`. It should include the [notices](../THIRD_PARTY_NOTICES.md) and everything needed to [rebuild and relink the frontend](ALPHA.md#source-and-relinking-the-frontend), but no MicYou AppImage, executable or extracted files. Verify the relink instructions against the ZIP and record its SHA-256.
+- Test the exact final ZIP on the devices you plan to name. Check first-time setup online, a second launch with the cache, stopping the server, and what happens to settings and runtime files when upgrading or uninstalling. Say separately what worked: installation, server startup, phone connection and audible input. Report untested modes or platforms as untested.
+- Keep private logs, network details and recordings out of release notes. Once repository visibility is approved and the repository is public, enable GitHub private vulnerability reporting and verify that **Report a vulnerability** opens its private submission form from a non-maintainer account. Keep the release in draft until this works. Once the release is published, check the download and its SHA-256 as a reader before linking to it.
+
+Release notes should name the ZIP and its checksum, explain that setup needs an internet connection and downloads MicYou automatically, and link to the [user guide](../USER-GUIDE.md). Include the actual OS, Decky Loader and phone/browser combinations tested.
+
+## Native MicYou files
+
+Don’t upload the upstream AppImage, the extracted CLI or its resources as part of this release. Any future distribution of those files needs a separate review of rights, notices and Corresponding Source under [GPLv3 §6](https://www.gnu.org/licenses/gpl-3.0.html#section6). Check the exact upstream license and exception as well as the embedded Web code and model/toolchain terms. The [pinned MicYou source](https://github.com/MicYou-Dev/MicYou/tree/4bd5d9f31baf4eba2c66fcfc8036304069dcf1de) alone does not establish complete source or notice coverage for the native payload.

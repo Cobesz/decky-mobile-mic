@@ -1,26 +1,45 @@
 # User guide
 
-Decky Mobile Mic controls MicYou's existing Linux microphone server in Game Mode. It is an experimental independent plugin. There is no public plugin ZIP or official store listing. The alpha is distributed as a wrapper kit that you assemble locally.
+Decky Mobile Mic lets you use your phone as a microphone in Game Mode through MicYou. This plugin is experimental.
 
-## Install an approved build
+## Install
 
-Use a compatible Linux x86-64 system with Decky Loader. Check the wrapper kit's SHA-256 against its published checksum, then follow the [alpha assembly guide](docs/ALPHA.md). Enable Developer Mode and choose **Install Plugin from ZIP**, selecting the assembled ZIP, not the kit or GitHub source archive. The ZIP root stays `micyou-decky`; do not rename the plugin folder or delete its settings when upgrading.
+1. Get `decky-mobile-mic-v0.1.0-alpha.7.zip` and check its SHA-256 against the checksum provided with the build. Do not use GitHub’s automatically generated source ZIP.
+2. In Decky settings, enable Developer Mode. Go to **Developer → Install Plugin from ZIP File** and select the ZIP as-is.
+3. While online, open **Decky Mobile Mic**. The plugin downloads and verifies the official MicYou `v2.2.3` AppImage (about 132 MB) and prepares what it needs. Wait for setup to show that MicYou is ready. The plugin does not ask you to use a terminal, install system packages, or download MicYou separately.
+
+The host needs x86-64 Linux, glibc 2.43 or newer, and a working user PipeWire session with the ALSA PipeWire modules and tools. **Ready** means setup and these runtime checks passed; it does not prove that the server, phone, or audio works. SteamOS 3.9 or newer and Bazzite/Fedora 44 or newer are expected to meet the floor; older releases do not. See [compatibility and tested platforms](docs/COMPATIBILITY.md) for the difference between expected and actually tested systems. This build has not yet been verified on SteamOS or Bazzite hardware.
 
 ## Use your phone as a microphone
 
-1. Put the phone and host on the same trusted local network. Do not expose or forward the service to the internet.
-2. Open **Decky Mobile Mic**, select a connection mode, and start the server only when needed.
-3. For **MicYou app / Wi-Fi**, enter the shown host and port in the existing MicYou app. For **Phone browser / Web**, open the shown HTTPS URL or scan its QR code. Check that the address belongs to your host and follow your browser's certificate and microphone-permission rules. Do not disable browser protection or trust an unexpected certificate.
-4. Select the MicYou virtual microphone in the receiving application if available. Use that application's input test: a running process or connected client does not prove that the app receives audio.
-5. Stop the server once finished. If applicable, close the browser tab and revoke the site's saved microphone permission.
+1. With both devices on the same local network, choose **MicYou app / Wi-Fi** or **Phone browser / Web** in Decky, then choose **Start**.
+2. **MicYou app / Wi-Fi:** Open MicYou on your phone and look for the server, or enter the host and port if Decky shows them. **Phone browser / Web:** Scan the QR code once it appears, or enter the HTTPS address below it. Decky picks a local IPv4 address automatically. The QR code opens the page; it isn’t a pairing secret. Web uses a self-signed certificate. Check that the address belongs to your host; if your browser blocks it or you can’t verify the address, don’t bypass the warning. Allow microphone access only for the page you meant to open.
+3. When Decky shows **Connected**, select **Decky Mobile Mic** in the receiving app and use its input test. Some apps may show the technical name `MicYouVirtualMic` instead. **Connected** confirms the phone connection, not that the app can hear you.
+4. Choose **Stop server** when you’re done. If you used Web mode, close its tab and remove any saved microphone permission you no longer want.
 
-MicYou can listen on all network interfaces and advertise via mDNS. The native transport is unencrypted and neither mode verifies the user's phone. Web HTTPS does not authenticate clients, and the QR code is not a secret. Do not use this on shared, guest or public networks, or on a multihomed host unless the other interfaces are isolated by a firewall you control. The start warning is not a network security control. The wrapper does not record audio. New client history is saved only if opted in for that session. Native history can contain the peer IP address, platform label, alias and visit timestamps; Web history is aggregate. Clear it in Decky when no longer needed. Do not attach the history file, private addresses or audio recordings to public issues.
+### Network safety
+
+Use only a trusted local network. Decky chooses one address to show in the Web QR, but this does not limit where MicYou listens. MicYou can listen on multiple interfaces and advertise on the local network. Neither mode authenticates phones: anyone who can reach the service could send audio. **MicYou app / Wi-Fi** audio is unencrypted. Do not use guest or public networks, open firewall ports for internet access, or forward the server’s port. Start only when needed and stop when finished.
+
+### Client history
+
+**Save client history for this session** is off by default. If enabled, Decky Mobile Mic keeps up to 128 most recently seen entries locally, including connection times. App entries can also show the phone’s IP address, platform and any alias you add. Web entries are grouped together rather than saved per phone. **Clear client history** removes existing entries but does not turn off saving for an active session. To stop saving, stop the server and leave saving off when you start it again. The plugin does not record audio.
 
 ## Troubleshooting and rollback
 
-- If the phone cannot connect, check the selected mode and that both devices are on the same network. Client isolation can prevent access. Do not open internet-facing ports to work around it.
-- If the client connects but you hear nothing, check microphone permission on the phone and input selection on the host. Disconnect and stop the server if you cannot determine where audio is routed.
-- If a new build fails, stop its server and reinstall a trusted previous build through Decky. Recheck that there is only one entry and preserve a private backup of the settings before any uninstall; uninstall behavior can vary by loader version. Do not share that backup.
-- To remove the plugin, stop the server, clear client history if you no longer want to retain it, then use Decky's uninstall control. Revoke any saved browser microphone permission and delete the kit or local ZIP if no longer needed. Do not assume uninstall reverses changes you made to firewall or audio settings.
+- **Setup didn’t finish:** Check that you’re online and use **Retry MicYou setup** if it appears. The plugin can’t use an unavailable or changed upstream download. Don’t substitute an unofficial copy or bypass verification.
+- **The server won’t start:** If Decky reports an incompatible library, don’t replace system libraries to work around it. See the [alpha build details](docs/ALPHA.md) for requirements.
+- **The phone won’t connect:** Check the selected mode and make sure both devices are on the same trusted network. In Web mode, the QR needs an eligible IPv4 address on a wired or wireless connection; IPv6-only and virtual interfaces are not selected. If wired and wireless connections lead to different networks, put your phone on the same network as the host’s preferred connection. In Wi-Fi mode, try server discovery. Don’t open internet-facing ports to work around this.
+- **Connected, but no sound:** Check the phone’s microphone permission and the receiving app’s selected input. MicYou can change the default input; if an abrupt shutdown leaves it changed, restore it in the system’s sound settings.
 
-See the [README](README.md) for what has and has not been tested.
+### Upgrade or roll back with a ZIP
+
+1. Stop the server and back up the Decky settings for `micyou-decky` somewhere private. They may contain saved client history.
+2. Uninstall the current plugin in Decky. Don’t install a replacement ZIP over it.
+3. Install the replacement ZIP and open the plugin while online. Uninstall can remove the MicYou cache, so don’t count on an offline rollback. Check that Decky lists one **Decky Mobile Mic** entry and confirm whether your settings and history are still present. Keep the backup until you’ve checked.
+
+This ZIP upgrade and rollback process hasn’t been verified on the target hardware.
+
+### Remove the plugin
+
+Stop the server, clear client history if you don’t want to keep it, and uninstall in Decky. What happens to retained plugin data depends on Decky Loader. Remove any saved browser microphone permission you no longer want. Uninstalling won’t undo any audio or firewall settings you changed yourself.

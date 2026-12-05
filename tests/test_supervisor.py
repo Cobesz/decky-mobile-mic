@@ -1,12 +1,13 @@
 import asyncio
 import json
 import os
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 from pathlib import Path
 
-from plugin.main import Plugin, ServerSupervisor, pipewire_child_environment
+from plugin.main import Plugin, ServerSupervisor, _session_members, pipewire_child_environment
 
 
 class PipeWireEnvironmentTests(unittest.TestCase):
@@ -49,6 +50,25 @@ class PipeWireEnvironmentTests(unittest.TestCase):
             inherited = {"XDG_RUNTIME_DIR": str(runtime), "KEEP": "yes"}
             self.assertEqual(pipewire_child_environment(inherited, os.getuid()), inherited)
 
+
+class SessionReapScopeTests(unittest.TestCase):
+    @staticmethod
+    def write_stat(proc_root, pid, session, start):
+        fields = ["S", "1", "1", str(session), *(["0"] * 15), str(start)]
+        directory = proc_root / str(pid)
+        directory.mkdir()
+        (directory / "stat").write_text(f"{pid} (mic) {' '.join(fields)}\n", encoding="utf-8")
+
+    def test_reused_leader_pid_is_not_treated_as_the_old_session(self):
+        with tempfile.TemporaryDirectory() as root:
+            proc_root = Path(root)
+            self.write_stat(proc_root, 100, 100, 500)
+            self.write_stat(proc_root, 101, 100, 501)
+            self.assertEqual(sorted(_session_members(100, 500, proc_root)), [(100, "500"), (101, "501")])
+            # The old leader is gone and PID 100 now leads an unrelated session.
+            (proc_root / "100" / "stat").write_text(
+                f"100 (new) {' '.join(['S', '1', '1', '100', *(['0'] * 15), '900'])}\n", encoding="utf-8")
+            self.assertEqual(_session_members(100, 500, proc_root), [])
 
 class SupervisorTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
@@ -104,6 +124,7 @@ class SupervisorTests(unittest.IsolatedAsyncioTestCase):
         self.s._parse_connection_line("routine log line")
         self.assertEqual(self.s.connection_state["state"], "unknown")
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux guardian integration")
     async def test_stdout_is_drained_and_connection_resets_on_stop(self):
         self.s.executable.write_text("#!/usr/bin/env python3\nimport signal,sys,time\nprint('[mic] connected: MicYou Android (192.0.2.9)', flush=True)\nfor _ in range(20000): print('noise'*20, flush=True)\nsignal.signal(signal.SIGINT, lambda *_: sys.exit(0))\nwhile True: time.sleep(.1)\n")
         self.s.executable.chmod(0o755)
@@ -122,16 +143,16 @@ class SupervisorTests(unittest.IsolatedAsyncioTestCase):
         os.environ["DECKY_PLUGIN_SETTINGS_DIR"] = str(settings)
         try:
             first = ServerSupervisor(self.root)
-            with patch("plugin.main.time.time", side_effect=[100, 100, 200, 200, 300, 300]):
-                first._parse_connection_line("[mic] connected: MicYou Android (192.0.2.3)")
-                first._parse_connection_line("[mic] connected: MicYou Android (192.0.2.3)")
-                first._parse_connection_line("[web] clients: 4")
+            with patch("plugin.main.time.time", side_effect=[100, 200, 300]):
+                first._parse_connection_line("[mic] connected: MicYou Android (192.0.2.3)", remember_clients=True)
+                first._parse_connection_line("[mic] connected: MicYou Android (192.0.2.3)", remember_clients=True)
+                first._parse_connection_line("[web] clients: 4", remember_clients=True)
             self.assertEqual(len(first.get_client_history()), 2)
             # Same IP with different platform labels is a separate best-effort identity.
             with patch("plugin.main.time.time", return_value=400):
-                first._parse_connection_line("[mic] connected: MicYou iOS (192.0.2.3)")
-                first._parse_connection_line("[web] clients: 1")
-                first._parse_connection_line("[web] clients: 9")
+                first._parse_connection_line("[mic] connected: MicYou iOS (192.0.2.3)", remember_clients=True)
+                first._parse_connection_line("[web] clients: 1", remember_clients=True)
+                first._parse_connection_line("[web] clients: 9", remember_clients=True)
             rows = first.get_client_history()
             self.assertEqual(len(rows), 3)
             self.assertEqual(sum(row["client_type"] == "web" for row in rows), 1)
@@ -173,17 +194,21 @@ class SupervisorTests(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(supervisor.persistence_available)
                 self.assertTrue(supervisor.history_write_blocked)
                 with patch("plugin.main.time.time", return_value=200):
-                    supervisor._parse_connection_line("[mic] connected: MicYou Android (192.0.2.9)")
+                    supervisor._parse_connection_line("[mic] connected: MicYou Android (192.0.2.9)", remember_clients=True)
                 self.assertEqual(history_path.read_bytes(), original)
                 with self.assertRaisesRegex(RuntimeError, "refusing to overwrite"):
-                    supervisor.clear_client_history()
+                    supervisor.set_client_alias(valid["key"], "Kitchen")
                 self.assertEqual(history_path.read_bytes(), original)
+                self.assertEqual(supervisor.clear_client_history(), [])
+                self.assertFalse(history_path.exists())
+                self.assertTrue(supervisor.persistence_available)
         finally:
             if old is None:
                 os.environ.pop("DECKY_PLUGIN_SETTINGS_DIR", None)
             else:
                 os.environ["DECKY_PLUGIN_SETTINGS_DIR"] = old
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux guardian integration")
     async def test_modes_lifecycle_duplicate_and_exact_argv(self):
         for index, mode in enumerate(("wifi", "web"), start=1):
             result = await self.s.start_server(mode)
@@ -204,38 +229,16 @@ class SupervisorTests(unittest.IsolatedAsyncioTestCase):
             await self.s.start_server("wifi")
         self.assertEqual((await self.s.get_status())["status"], "error")
 
-    async def test_connection_details_use_getaddrinfo_and_configured_ports(self):
-        config_home = self.root / "config"
-        config_dir = config_home / "micyou"
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux guardian integration")
+    async def test_connection_details_require_a_live_started_child(self):
+        config_dir = self.root / "config/micyou"
         config_dir.mkdir(parents=True)
         (config_dir / "server.json").write_text(json.dumps({"port": 9561, "webPort": 9443}))
-        original = os.environ.get("XDG_CONFIG_HOME")
-        os.environ["XDG_CONFIG_HOME"] = str(config_home)
-        records = [
-            (2, 1, 6, "", ("127.0.0.1", 0)),
-            (2, 1, 6, "", ("192.0.2.25", 0)),
-        ]
-        try:
-            with patch("plugin.main.socket.getaddrinfo", return_value=records):
-                wifi = await self.s.get_connection_details("wifi")
-                web = await self.s.get_connection_details("web")
-            self.assertEqual(wifi, {"mode": "wifi", "host": "192.0.2.25", "port": 9561})
-            self.assertEqual(web, {"mode": "web", "host": "192.0.2.25", "port": 9443,
-                                   "url": "https://192.0.2.25:9443"})
-        finally:
-            if original is None:
-                os.environ.pop("XDG_CONFIG_HOME", None)
-            else:
-                os.environ["XDG_CONFIG_HOME"] = original
-
-    async def test_connection_details_default_ports_and_override_validation(self):
-        with patch("plugin.main.socket.getaddrinfo", return_value=[
-            (2, 1, 6, "", ("192.0.2.26", 0)),
-        ]):
-            self.assertEqual((await self.s.get_connection_details("wifi"))["port"], 8554)
-            self.assertEqual((await self.s.get_connection_details("web"))["port"], 8443)
-            with self.assertRaises(ValueError):
-                await self.s.get_connection_details("web", port=0)
+        with patch.dict(os.environ, {"XDG_CONFIG_HOME": str(config_dir.parent)}):
+            self.assertIsNone(await self.s.get_connection_details("wifi"))
+            await self.s.start_server("wifi")  # The fixture does not emit a readiness line.
+            self.assertIsNone(await self.s.get_connection_details("wifi"))
+            self.assertIsNone(await self.s.get_connection_details("web"))
 
     async def test_package_root_finds_binary_and_resources(self):
         original = os.environ.get("DECKY_PLUGIN_DIR")
@@ -251,6 +254,7 @@ class SupervisorTests(unittest.IsolatedAsyncioTestCase):
             else:
                 os.environ["DECKY_PLUGIN_DIR"] = original
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux guardian integration")
     async def test_requested_sigint_exit_is_not_reported_as_crash(self):
         script = chr(10).join([
             "#!/usr/bin/env python3",
@@ -273,18 +277,20 @@ class SupervisorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(status["connection"]["state"], "waiting")
         self.assertIsNone(self.s._stdout_task)
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux guardian integration")
     async def test_unexpected_nonzero_exit_is_error(self):
         self.s.executable.write_text("#!/usr/bin/env python3\nprint('[mic] connected: MicYou iOS (192.0.2.21)', flush=True)\nimport time\ntime.sleep(.4)\nraise SystemExit(7)\n")
         self.s.executable.chmod(0o755)
         await self.s.start_server("wifi")
         await asyncio.sleep(.9)
-        await asyncio.wait_for(self.s.process.wait(), timeout=2)
+        self.assertIsNone(self.s.process)
         status = await self.s.get_status()
         self.assertEqual(status["status"], "error")
         self.assertEqual(status["error"], "MicYou CLI exited unexpectedly (code 7)")
-        self.assertEqual(status["connection"]["state"], "waiting")
+        self.assertEqual(status["connection"]["state"], "disconnected")
         self.assertIsNone(status["connection"]["ip"])
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux guardian integration")
     async def test_stop_after_crashed_child_clears_connection_and_reader(self):
         script = chr(10).join([
             "#!/usr/bin/env python3",
@@ -310,6 +316,7 @@ class SupervisorTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(status["connection"]["ip"])
         self.assertIsNone(self.s._stdout_task)
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux guardian integration")
     async def test_unload_kills_and_reaps_sigint_ignoring_child(self):
         self.s.executable.write_text("#!/usr/bin/env python3\nimport signal,time\nsignal.signal(signal.SIGINT, signal.SIG_IGN)\nopen(%r,'w').write('ready')\nwhile True: time.sleep(.1)\n" % str(self.root / "ignore.ready"))
         self.s.executable.chmod(0o755)
@@ -326,8 +333,9 @@ class SupervisorTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(plugin._unload(), timeout=4)
         self.assertIsNone(self.s.process)
         self.assertIsNotNone(proc.returncode)
-        self.assertLessEqual(proc.returncode, -9)
+        self.assertEqual(proc.returncode, 128 + 9)  # Guardian encodes CLI signal exits.
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux guardian integration")
     async def test_unload_stops_owned_process(self):
         plugin = Plugin()
         plugin.supervisor = self.s

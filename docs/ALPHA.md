@@ -1,6 +1,6 @@
 # Alpha build details
 
-Install `decky-mobile-mic-v0.1.0-alpha.5.zip` directly in Decky. For installation, upgrades and using your phone, follow the [user guide](../USER-GUIDE.md). This alpha has not yet been verified on SteamOS or Bazzite hardware.
+Install `decky-mobile-mic-v0.1.0-alpha.6.zip` directly in Decky. For installation, upgrades and using your phone, follow the [user guide](../USER-GUIDE.md). This alpha has not yet been verified on SteamOS or Bazzite hardware.
 
 ## What the ZIP contains
 
@@ -24,7 +24,7 @@ test -L node_modules/@decky/api
 unlink node_modules/@decky/api
 ln -s ../../vendor/decky-api node_modules/@decky/api
 pnpm build
-python3 scripts/package-plugin.py --relink-from ../../decky-mobile-mic-v0.1.0-alpha.5.zip \
+python3 scripts/package-plugin.py --relink-from ../../decky-mobile-mic-v0.1.0-alpha.6.zip \
   --relinked-dist dist --output ../../decky-mobile-mic-local-relinked.zip
 )
 ```

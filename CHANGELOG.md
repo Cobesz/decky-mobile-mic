@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.1.0-alpha.6
+
+- Set the virtual microphone’s description, nickname and media label to **Decky Mobile Mic**. Apps that display only the technical identifier will still show `MicYouVirtualMic`; routing is unchanged.
+
 ## v0.1.0-alpha.5
 
 - Start either connection mode directly after choosing it. The network safety guidance remains in the docs; server binding and client access are unchanged.

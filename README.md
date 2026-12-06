@@ -1,9 +1,17 @@
 # Decky Mobile Mic
 
-**Turn your phone into a microphone for your Steam Deck.**
+**Turn your phone into a microphone for your Steam Machine.**
 
-Choose a connection method, start the server, and connect your phone from
-Decky Loader in Game Mode. Use the MicYou app or your phone’s browser.
+Playing from the couch with a controller and speakers, but no microphone for voice
+chat? Use the phone you already have instead of buying a USB microphone or gaming
+headset.
+
+Decky Mobile Mic handles first-time setup automatically and lets you start and stop
+the server from Decky Loader in Game Mode. Connect through **MicYou app** or
+**Phone browser**.
+
+Built with Steam Machine couch setups in mind. Compatible Bazzite and Steam Deck
+setups can use it too.
 
 ## Highlights
 
@@ -33,7 +41,7 @@ installation is needed. See the [user guide](docs/user-guide.md) for
 
 ## Connect and talk
 
-Put your phone and Deck on the same **trusted local network**.
+Put your phone and gaming system on the same **trusted local network**.
 
 1. Choose a connection method and use the Start action.
 2. Connect your phone:

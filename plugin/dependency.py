@@ -481,7 +481,14 @@ def _walk(source, tree, entries, cancelled, *, target=None):
     # Source is either the read-only verified cache, or newly extracted output.
     # Copy only the allowlisted regular files into a new private tree.
     _cancel(cancelled)
-    if set(os.listdir(source)) != set(tree):
+    # Btrfs can give a handle opened while empty a stale first directory
+    # listing after child creation. Refresh relative to the trusted inode,
+    # never via an untrusted pathname, and retain every layout/hash check.
+    with _fd(".", _DIR, parent=source) as listing:
+        if not os.path.samestat(os.fstat(source), os.fstat(listing)):
+            raise DependencyError("MicYou directory changed during verification.")
+        names = os.listdir(listing)
+    if set(names) != set(tree):
         raise DependencyError("MicYou file layout did not match the pinned release.")
     for name, child in tree.items():
         if isinstance(child, dict):

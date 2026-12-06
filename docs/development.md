@@ -145,7 +145,7 @@ test -L node_modules/@decky/api
 unlink node_modules/@decky/api
 ln -s ../../vendor/decky-api node_modules/@decky/api
 pnpm build
-python3 scripts/package-plugin.py --relink-from ../../decky-mobile-mic-v0.1.0.zip \
+python3 scripts/package-plugin.py --relink-from ../../decky-mobile-mic-v0.1.1.zip \
   --relinked-dist dist --output ../../decky-mobile-mic-local-relinked.zip
 ```
 

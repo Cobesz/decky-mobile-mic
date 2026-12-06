@@ -10,10 +10,12 @@ Decky Loader in Game Mode. Use the MicYou phone app or your phone’s browser.
 ## Download
 
 Get the installable ZIP from the [official releases](https://github.com/Cobesz/decky-mobile-mic/releases).
+
 Do not download GitHub’s automatically generated **Source code (zip)**.
 
 This plugin is installed from a ZIP, not from the official Decky Store.
-Version 0.1.0 is an early public release, not a promise of universal compatibility.
+Version 0.1.1 is a narrow Bazzite/Btrfs setup fix, not a promise of universal compatibility.
+The existing v0.1.0 release remains unchanged and retrievable; it is not renamed.
 
 ## Features
 
@@ -60,12 +62,14 @@ Need help? See [troubleshooting](docs/user-guide.md#troubleshooting).
 
 ## Compatibility
 
-The maintainer has manually tested the reference functionality on a **Steam Machine**
-and a **Bazzite desktop**. SteamOS 3.9 or newer, or a recent compatible Bazzite
-release, is expected; older systems may not work. Exact software versions for
-these acceptance tests were not supplied.
+The maintainer reports a successful **v0.1.0 Steam Machine** test, not a Steam Deck
+test. Earlier reference functionality was also tested on a **Bazzite desktop**.
+A later Bazzite/Btrfs diagnostic confirmed a v0.1.0 setup failure and an isolated
+fresh-directory-handle correction; it did not test phone connections or audible audio.
+SteamOS 3.9 or newer, or a recent compatible Bazzite release, is expected; older
+systems may not work. The new 0.1.1 ZIP has not passed hardware acceptance.
 See the [technical requirements and test evidence](docs/compatibility.md),
-including what still needs testing on the new 0.1.0 ZIP.
+including what still needs testing on the new 0.1.1 ZIP.
 
 ## Privacy and safety
 

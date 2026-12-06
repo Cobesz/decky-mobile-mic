@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.1.1 — Bazzite/Btrfs setup fix
+
+- Fix runtime provisioning validation on affected Bazzite/Btrfs systems by listing
+  through a fresh no-follow directory handle with matching inode identity.
+- Preserve the strict layout allowlist and file hash verification. Isolated Bazzite
+  setup and re-verification passed; unexpected files and corrupted content were rejected.
+- This diagnostic did not test audible audio; the new ZIP still requires
+  [hardware acceptance](docs/compatibility.md#acceptance-of-the-exact-011-zip).
+
+The existing v0.1.0 tag, ZIP, checksums and provenance remain unchanged and retrievable.
+
 ## v0.1.0 — Initial public release
 
 - Turn a phone into a microphone controlled from Decky Loader in Game Mode.

@@ -126,7 +126,7 @@ class ReleaseDocumentationTests(unittest.TestCase):
         self.assertGreaterEqual(len(text.split()), 50)
         self.assertLessEqual(len(text.split()), 150)
         self.assertNotRegex(text, r'(?m)^#\s')
-        for phrase in ('Bazzite', 'MicYou app', 'Phone browser', 'Assets', 'Decky Loader'):
+        for phrase in ('MicYou app', 'Phone browser', 'Assets', 'Decky Loader'):
             self.assertIn(phrase, text)
 
     def test_no_public_agent_instructions(self):

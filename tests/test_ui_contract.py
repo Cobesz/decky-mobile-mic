@@ -3,9 +3,11 @@ from pathlib import Path
 
 
 class UiConnectionContractTests(unittest.TestCase):
-    def test_process_and_client_status_are_separate_and_non_audio_claiming(self):
+    def test_simple_server_controls_keep_the_non_audio_claiming_status_indicator(self):
         source = (Path(__file__).parents[1] / "src" / "index.tsx").read_text(encoding="utf-8")
-        self.assertIn("Server process:", source)
+        self.assertIn(': "Start server"', source)
+        self.assertNotIn("Diagnostics", source)
+        self.assertNotIn("setDiagnostics", source)
         self.assertIn("<ClientIndicator status={status} busy={busy}", source)
         self.assertIn("Waiting for connection", source)
         self.assertIn("Connection error", source)

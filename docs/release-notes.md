@@ -1,20 +1,14 @@
-This update improves automatic setup on affected Bazzite systems and simplifies
-the connection options.
+This update simplifies the server controls without changing how either connection method works.
 
 ## What's changed
 
-- Fixed an issue that could prevent automatic setup from completing on Btrfs-based systems.
-- Simplified the connection options to **MicYou app** and **Phone browser**.
-- Streamlined the documentation and installation instructions.
+- Both **MicYou app** and **Phone browser** now use **Start server**.
+- Removed the **Show Diagnostics** button and its panel. The main connection-status indicator remains.
 
 ## Install or update
 
 Download the plugin ZIP from **Assets**, not **Source code (zip)**, and install it
-through Decky Loader. See the [user guide](user-guide.md#updates-and-removal) for
-installation and troubleshooting.
+through Decky Loader. See the [user guide](user-guide.md) for installation and troubleshooting.
 
-## Feedback
-
-Found an issue? Please report it on [GitHub](https://github.com/Cobesz/decky-mobile-mic/issues).
 Use only trusted local networks; read the [privacy and safety guide](user-guide.md#privacy-and-safety).
-Report vulnerabilities privately through the [security policy](../SECURITY.md).
+Report problems on [GitHub](https://github.com/Cobesz/decky-mobile-mic/issues).

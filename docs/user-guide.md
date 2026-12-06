@@ -36,7 +36,7 @@ browser connection uses its web client.
 
 Status is grey when disconnected, yellow while waiting, green when a client is
 connected, and red on a connection error. **Connected does not confirm audible
-input.** Additional technical information is under **Diagnostics**.
+input.**
 MicYou can change the system’s default input while running. After stopping,
 check your preferred input if it has not been restored.
 

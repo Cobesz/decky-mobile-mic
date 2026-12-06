@@ -1,7 +1,9 @@
 # User guide
 
-Decky Mobile Mic controls MicYou from Decky Loader in Game Mode. For a short
-walkthrough, see the [README](../README.md#install).
+Use your phone for voice chat on a Steam Machine couch setup without a separate
+microphone or gaming headset. Decky Mobile Mic controls MicYou from Decky Loader in
+Game Mode; these instructions also apply to compatible Bazzite and Steam Deck
+setups. For a short walkthrough, see the [README](../README.md#install).
 
 ## First setup
 
@@ -13,13 +15,13 @@ not **Source code (zip)**. Keep it unextracted. In Decky settings, enable
 
 Open the plugin while online. Automatic setup downloads about 132 MB from the
 official MicYou release and verifies the download and required files. No separate
-MicYou installation is needed on the Deck. Wait for **Ready** before using the
-Start action. Ready means preparation and system checks passed, not that audio
-has been tested. Check the [system requirements](compatibility.md) if setup fails.
+MicYou installation is needed on your gaming system. Wait for **Ready** before
+using the Start action. Ready means preparation and system checks passed, not that
+audio has been tested. Check the [system requirements](compatibility.md) if setup fails.
 
 ## Connect your phone
 
-1. Put your phone and Deck on the same trusted local network.
+1. Put your phone and gaming system on the same trusted local network.
 2. Choose a connection method and use the Start action:
    - **MicYou app**: open MicYou on your phone and discover the server, or enter
      the host and port shown in Decky.
@@ -48,7 +50,7 @@ networks, that address may not be on the phone’s network. Put both devices on
 the network matching the displayed address.
 
 MicYou uses a self-signed HTTPS certificate. A browser warning can be expected,
-but it cannot prove that the page belongs to your Deck. Compare the entire address
+but it cannot prove that the page belongs to your gaming system. Compare the entire address
 with the one in Decky. Do not proceed if it differs, is unexpected, or you cannot
 verify it. Never install a system-wide trust certificate or disable browser security
 to make this work. If the browser cannot safely open the page and grant microphone

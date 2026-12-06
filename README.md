@@ -10,8 +10,6 @@ Decky Loader in Game Mode. Use the MicYou phone app or your phone’s browser.
 ## Download
 
 Get the installable ZIP from the [official releases](https://github.com/Cobesz/decky-mobile-mic/releases).
-For version 0.1.1, choose **`decky-mobile-mic-v0.1.1.zip`** under **Assets**
-once that release is available.
 Do not download GitHub’s automatically generated **Source code (zip)**.
 
 This plugin is installed from a ZIP, not from the official Decky Store.
@@ -85,10 +83,8 @@ for upstream audio handling, browser permissions, and stored connection details.
 
 ## Development and AI transparency
 
-Decky Mobile Mic was developed with **substantial AI assistance**, including
-[OpenCode](https://opencode.ai/) and Hermes Agent, for implementation, tests,
-documentation, and code reviews. As maintainer, Cobesz sets the product direction,
-tests on physical hardware, and takes responsibility for release decisions.
+Decky Mobile Mic was developed with **AI assistance** for implementation, tests,
+documentation, and code reviews. Decky Mobile Mic is extensively tested on real world physical hardware.
 
 The source, tests, and build workflows are available for inspection when this
 repository is public. Independent reviews and contributions are welcome.

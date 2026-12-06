@@ -45,7 +45,7 @@ class ReleaseDocumentationTests(unittest.TestCase):
         self.assertIn('v0.1.0 — Initial public release', (ROOT / 'CHANGELOG.md').read_text())
         self.assertIn('v0.1.1 — Bazzite/Btrfs setup fix', (ROOT / 'CHANGELOG.md').read_text())
         self.assertEqual(package.validate_package_version(version, 'v0.1.1'), version)
-        for name in ('README.md', 'docs/user-guide.md', 'docs/release-notes.md',
+        for name in ('docs/user-guide.md', 'docs/release-notes.md',
                      'docs/development.md', 'docs/releasing.md'):
             text = (ROOT / name).read_text()
             with self.subTest(document=name):
@@ -62,9 +62,9 @@ class ReleaseDocumentationTests(unittest.TestCase):
 
     def test_public_readme_is_explicit_about_ai_safety_and_install_asset(self):
         readme = (ROOT / 'README.md').read_text()
-        for phrase in ('substantial AI assistance', 'OpenCode', 'Hermes Agent',
-                       'not a quality guarantee', 'not authenticated', 'unencrypted',
-                       'decky-mobile-mic-v0.1.1.zip', 'Source code (zip)', 'Bazzite desktop'):
+        for phrase in ('AI assistance', 'not a quality guarantee',
+                       'not authenticated', 'unencrypted', 'official releases',
+                       'Source code (zip)', 'Bazzite desktop'):
             self.assertIn(phrase, readme)
         for path in (ROOT / 'README.md', ROOT / 'docs/user-guide.md', ROOT / 'docs/release-notes.md'):
             self.assertNotRegex(path.read_text(), r'(?i)experimental alpha|v0\.1\.0-alpha')

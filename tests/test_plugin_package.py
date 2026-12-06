@@ -68,7 +68,8 @@ class PluginPackageTest(unittest.TestCase):
         self.assertFalse(meta['native_binaries_included'])
         for required in ('main.py', 'plugin/main.py', 'plugin/dependency.py', 'plugin/server_guardian.py', 'plugin.json', 'LICENSE',
                          'upstream/artifact-lock.json', 'src/index.tsx', 'tsconfig.json', 'rollup.config.js',
-                         'pnpm-lock.yaml', 'docs/ALPHA.md', 'THIRD_PARTY_NOTICES.md',
+                         'pnpm-lock.yaml', 'docs/development.md', 'docs/user-guide.md', 'docs/compatibility.md',
+                         'docs/releasing.md', 'CHANGELOG.md', 'THIRD_PARTY_NOTICES.md',
                          'CONTRIBUTING.md', 'SECURITY.md'):
             self.assertIn(required, files)
         with self.assertRaisesRegex(ValueError, 'already exists'):
@@ -127,6 +128,23 @@ class PluginPackageTest(unittest.TestCase):
         with patch.object(package, 'git', side_effect=[self.commit.encode(), b'', symlink]):
             with self.assertRaisesRegex(ValueError, 'committed regular file'):
                 package.clean_wrapper(self.root, self.commit)
+
+    def test_regular_release_and_tag_version_match(self):
+        for version in ('0.1.0', '1.2.3', '0.1.0-alpha.7'):
+            self.assertEqual(package.validate_package_version(version, f'v{version}'), version)
+        for version in ('01.1.0', '0.1', '0.1.0 ', 'v0.1.0', '0.1.0/../x', None):
+            with self.subTest(version=version), self.assertRaisesRegex(ValueError, 'requires a regular'):
+                package.validate_package_version(version)
+        with self.assertRaisesRegex(ValueError, 'match the package version'):
+            package.validate_package_version('0.1.0', 'v0.1.1')
+        # Reject a mismatched tag before upstream reads or any npm build.
+        with patch.object(package, 'git') as git, patch.object(package.subprocess, 'run') as run:
+            with self.assertRaisesRegex(ValueError, 'match the package version'):
+                package.build_tree({'package.json': b'{"version":"0.1.0"}'},
+                                   self.commit, self.root, self.root, self.zip, 'v0.1.1')
+            git.assert_not_called()
+            run.assert_not_called()
+        self.assertFalse(self.zip.exists())
 
     def test_release_tag_validation_and_provenance(self):
         for tag in ('v0.1.0-alpha.7', 'v1.2.3', 'v0.1.0-alpha.7.rc.1'):

@@ -1,21 +1,15 @@
 name: Feature request
-description: Suggest an improvement to Decky Mobile Mic.
+description: Suggest an improvement.
 body:
   - type: markdown
     attributes:
       value: |
-        Search existing issues first. This plugin controls MicYou from Decky. Changes to the audio engine, phone app or connection protocols belong in MicYou.
+        Search existing requests first. MicYou’s audio engine and phone clients belong upstream.
+        Do not share active QR codes, local addresses, history or sensitive logs.
   - type: textarea
-    id: problem
+    id: suggestion
     attributes:
-      label: What are you trying to do?
-      description: Describe what gets in your way and any workaround you use.
-    validations:
-      required: true
-  - type: textarea
-    id: improvement
-    attributes:
-      label: What would improve it?
-      description: Describe what you’d like to happen. If it matters, say whether you use the MicYou app or a browser.
+      label: What problem would this solve?
+      description: Explain the use case and improvement. Add the connection method if relevant.
     validations:
       required: true

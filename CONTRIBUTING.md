@@ -1,22 +1,24 @@
 # Contributing to Decky Mobile Mic
 
-Search existing issues before opening a bug or feature request. Report suspected vulnerabilities privately using the [security policy](SECURITY.md), not the bug form.
+Search existing issues first. Keep reports and patches focused. Report suspected
+vulnerabilities privately through [Security](SECURITY.md), not a bug or PR.
+Do not share active QR codes, local addresses, phone names, history, or recordings.
 
-Keep pull requests focused. If you want to change how the plugin exposes the server, routes audio, or sets up MicYou, discuss it with maintainers first. The plugin controls MicYou’s existing server; the audio engine, mobile app and protocols belong upstream.
+The wrapper controls the official MicYou server; the audio engine and phone clients
+belong upstream. Discuss changes to setup, network exposure or audio routing before
+implementing them. Do not add a native binary or change a dependency pin casually.
 
-## Local checks
+## Development
 
-Use the same versions as CI: Node.js `24.23.0`, pnpm `10.34.9` and Python `3.13.18`. From a clean checkout with Git and Bash, run:
+Follow [development and architecture](docs/development.md) for the pinned tools,
+clean-checkout tests, optional isolated audio tests, source relinking and code map.
+Use [releasing](docs/releasing.md) for the CI-built installation ZIP.
+Do not commit generated bundles, dependencies, downloads, logs or device settings.
 
-```sh
-pnpm install --frozen-lockfile --ignore-scripts
-pnpm exec tsc --noEmit
-pnpm build
-bash scripts/ci-run-python-tests.sh
-```
+A PR should explain the change, list tests actually run, and identify skips or
+unverified behavior. For device testing, give the OS, Decky Loader and plugin versions
+and connection mode. Report installation, startup, client connection and audible
+input separately. A green indicator or passing container test is not a hardware test.
 
-These checks don’t need a phone, Steam Deck or the upstream AppImage. To build the installable ZIP, see the [release instructions](docs/RELEASING.md#build-the-zip). Don’t commit generated build files or extracted binaries.
-
-In your pull request, say what you tested and what you didn’t. If you tested on a device, give the OS, Decky Loader version, plugin build and connection mode. Say separately whether the server started, the phone connected and the receiving app heard audio.
-
-Remove credentials, device names, network addresses and QR codes from anything you share. Don’t attach audio recordings or client history.
+AI-assisted contributions are welcome. Explain the behavior and verify the result;
+the contributor remains responsible for the patch. Independent reviews are welcome.

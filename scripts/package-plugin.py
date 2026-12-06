@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the native-free Decky plugin ZIP from a reviewed alpha checkout."""
+"""Build the native-free Decky plugin ZIP from a reviewed release checkout."""
 
 import argparse
 import hashlib
@@ -22,8 +22,9 @@ WRAPPER = (
     'main.py', 'plugin/main.py', 'plugin/dependency.py', 'plugin/server_guardian.py', 'plugin.json', 'package.json',
     'upstream/artifact-lock.json', 'src/index.tsx', 'pnpm-lock.yaml', 'rollup.config.js',
     'tsconfig.json', 'scripts/package-plugin.py', 'LICENSE', 'THIRD_PARTY_NOTICES.md',
-    'README.md', 'USER-GUIDE.md', 'CONTRIBUTING.md', 'SECURITY.md', 'docs/ALPHA.md', 'docs/RELEASING.md',
-    'docs/COMPATIBILITY.md', 'docs/GUARDIAN-LIFECYCLE.md', 'docs/HARDWARE-ACCEPTANCE.md',
+    'README.md', 'CHANGELOG.md', 'CONTRIBUTING.md', 'SECURITY.md',
+    'docs/user-guide.md', 'docs/compatibility.md', 'docs/development.md', 'docs/releasing.md',
+    'docs/release-notes.md',
     *(f'licenses/{notice}' for notice in NOTICES),
 )
 UPSTREAM_LICENSE = 'licenses/micyou-v2.2.3.txt'
@@ -42,6 +43,18 @@ def validate_release_tag(tag):
     if tag is not None:
         require(re.fullmatch(r'v[0-9A-Za-z.+_-]{1,63}', tag), 'Invalid release tag')
     return tag
+
+
+def validate_package_version(version, release_tag=None):
+    # Regular releases and historical alpha builds use the same source-only ZIP.
+    number = r'(?:0|[1-9][0-9]*)'
+    pattern = rf'{number}\.{number}\.{number}(?:-alpha\.{number}(?:\.rc\.{number})?)?'
+    require(isinstance(version, str) and re.fullmatch(pattern, version),
+            'Plugin packaging requires a regular or historical alpha version')
+    validate_release_tag(release_tag)
+    require(release_tag is None or release_tag == f'v{version}',
+            'Release tag must match the package version')
+    return version
 
 
 def clean_wrapper(root, commit):
@@ -128,12 +141,11 @@ def write_plugin(output, files, meta):
 
 def build_tree(wrapper, commit, decky_source, micyou_source, output, release_tag=None):
     validate_release_tag(release_tag)
+    version = json.loads(wrapper['package.json'])['version']
+    validate_package_version(version, release_tag)
     # Reuse the audited npm/source pin and bundle inventory checks. This import
     # is intentionally build-only: the shipped relinker does not need the kit.
     kit = __import__('package-alpha-kit')
-    version = json.loads(wrapper['package.json'])['version']
-    require(re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+-alpha\.[0-9]+(?:\.rc\.[0-9]+)?', version),
-            'Plugin packaging requires an alpha package version')
     lock = json.loads(wrapper['upstream/artifact-lock.json'])
     upstream = lock['upstream']
     require(git(micyou_source, 'rev-parse', f"refs/tags/{upstream['tag']}^{{commit}}").decode().strip() == upstream['commit'],

@@ -10,6 +10,7 @@ Decky Loader in Game Mode. Use the MicYou phone app or your phone’s browser.
 ## Download
 
 Get the installable ZIP from the [official releases](https://github.com/Cobesz/decky-mobile-mic/releases).
+
 Do not download GitHub’s automatically generated **Source code (zip)**.
 
 This plugin is installed from a ZIP, not from the official Decky Store.

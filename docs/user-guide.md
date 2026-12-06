@@ -5,7 +5,7 @@ installation walkthrough, see the [README](../README.md#install).
 
 ## First setup
 
-Download the installable `decky-mobile-mic-v0.1.0.zip` from the official release,
+Download the installable `decky-mobile-mic-v0.1.1.zip` from the official release once available,
 not **Source code (zip)**. In Decky settings, enable **General → Developer mode**,
 then open **Developer** and select **Browse** beside **Install Plugin from ZIP File**.
 Keep the ZIP unextracted.
@@ -84,6 +84,7 @@ Do not publish settings backups, history files, active QR codes, or unredacted l
 | Problem | What to check |
 | --- | --- |
 | Setup fails | Check internet access and use **Retry MicYou setup** if offered. Never substitute an unofficial download or bypass verification. |
+| Layout mismatch during Bazzite/Btrfs setup on v0.1.0 | Version 0.1.1 corrects directory-handle validation. Follow the [update steps](#update-or-roll-back) when the patch is available; do not bypass verification or manually repair the cache. |
 | An incompatible system/library error | Check [system requirements](compatibility.md#technical-requirements). Do not replace system libraries or modify a read-only OS to work around it. |
 | No Web QR or IPv4 address | Use an active wired or wireless connection. IPv6-only, container, VPN and other virtual interfaces are not selected for the QR. |
 | Phone cannot connect | Match the connection mode and local network. Try app discovery. Do not open internet-facing ports to work around this. |

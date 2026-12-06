@@ -38,7 +38,25 @@ A successful preflight is not a successful phone or audio test.
 | Non-root Linux containers | Automated tests cover checksums, extraction, preflight, process ownership, status and synthetic clients. Isolated PipeWire checks have no physical sound device. These are not hardware acceptance. |
 | ZIP packaging | Tests cover layout, sources, notices and provenance. Building a ZIP does not prove installation, connection or audible input. |
 
-## Acceptance of the exact 0.1.0 ZIP
+## Patch evidence and v0.1.0 status
+
+The maintainer reports a successful v0.1.0 test on a **Steam Machine**, not a
+Steam Deck. This does not establish acceptance of the new 0.1.1 ZIP.
+
+A separate Bazzite 45/Btrfs diagnostic (Python 3.15.2, kernel
+7.3.5-ogc3.1.fc45.x86_64, glibc 2.44, Decky 3.3.1) reproduced a v0.1.0
+provisioning layout failure: a directory descriptor opened before population
+returned an empty first listing despite the copied files being present. This
+does not establish a general kernel bug or corrupt upstream download.
+
+An isolated correction using a fresh no-follow directory handle with matching
+inode identity passed full installation and installed-generation re-verification.
+Unexpected files and same-size hash corruption were still rejected. The
+diagnostic did not activate a replacement Decky plugin, start the native server,
+connect a phone or test audible audio. It is setup evidence, not hardware
+acceptance of the 0.1.1 ZIP. The v0.1.0 release remains unchanged and retrievable.
+
+## Acceptance of the exact 0.1.1 ZIP
 
 After the CI-built ZIP exists, record OS, architecture, glibc, Decky Loader, plugin
 version, phone/client version and browser version. On each agreed target, check:

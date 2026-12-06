@@ -1,42 +1,33 @@
-# v0.1.0 — Initial Public Release
+# v0.1.1 — Bazzite/Btrfs Setup Fix
 
-Turn your phone into a microphone for your Steam Deck, with controls in Decky’s
-Game Mode menu. Download → Install → Connect → Talk.
+This patch fixes runtime provisioning validation on affected Bazzite/Btrfs systems.
+A directory handle opened before files were copied could return an empty first
+listing, causing setup to reject the correct runtime layout. Validation now lists
+through a fresh no-follow directory handle with matching inode identity, retaining
+the strict file allowlist and SHA-256 checks. The official MicYou runtime is unchanged.
 
-## Highlights
+Isolated Bazzite installation and re-verification passed; unexpected files and
+same-size hash corruption were rejected. This proves setup, not phone connection
+or audible audio. The new ZIP still needs [hardware acceptance](compatibility.md#acceptance-of-the-exact-011-zip).
+The maintainer’s successful v0.1.0 Steam Machine test is not a Steam Deck test or
+acceptance of v0.1.1. The existing v0.1.0 release remains unchanged and retrievable.
 
-- MicYou app / Wi-Fi and Phone browser / Web modes.
-- Automatic runtime setup and a Web QR code without manual address selection.
-- Clear connection status, Start/Stop controls, and optional local history.
+## Install or update
 
-## Install and connect
+When available, choose `decky-mobile-mic-v0.1.1.zip` under **Assets**, not
+**Source code (zip)**. Use Decky’s ZIP installer; follow the
+[user guide](user-guide.md#update-or-roll-back) for updates and rollback.
+Open online and wait for Ready before starting. MicYou app / Wi-Fi, Phone browser /
+Web, QR, Start/Stop and optional history behavior are unchanged.
 
-Download `decky-mobile-mic-v0.1.0.zip` under **Assets**, not **Source code (zip)**.
-With Decky Loader installed, enable **General → Developer mode** in Decky settings,
-then open **Developer** and select **Browse** beside **Install Plugin from ZIP File**. Open the plugin online and
-wait for Ready. Choose a mode, press Start, and connect the app or scan the Web QR.
-Select **Decky Mobile Mic** or **MicYouVirtualMic** in your receiving app and test
-its input. Choose Stop server when finished. See the [user guide](user-guide.md).
-
-## Platforms and limits
-
-The maintainer manually tested the reference functionality and UX on a Steam Machine
-and a Bazzite desktop. Exact software versions were not supplied; that acceptance
-is not a test of this new ZIP. SteamOS 3.9+ or a recent compatible Bazzite release
-is expected. Older systems may not run the pinned runtime. See
-[compatibility](compatibility.md) for technical requirements and evidence limits.
+## Safety and credits
 
 Use only trusted local networks. Neither mode authenticates phones, and app/Wi-Fi
 audio is unencrypted. Web uses a self-signed certificate; HTTPS is not pairing.
-Connected does not prove audible audio. A hard crash can require restoring your
-original input, and cleanup has documented [limits](development.md#process-lifetime-and-limits).
+Connected does not prove audible audio. Existing [cleanup limits](development.md#process-lifetime-and-limits)
+and [system requirements](compatibility.md#technical-requirements) still apply.
 
-## Support and credits
-
-For connection problems, see [troubleshooting](user-guide.md#troubleshooting) or
-[Issues](https://github.com/Cobesz/decky-mobile-mic/issues). Use the
-[security policy](../SECURITY.md) for vulnerabilities. Do not share sensitive logs.
-
-Thanks to MicYou for the clients and audio engine and SteamDeckHomebrew for Decky
-Loader and its API/template. This is an independent project. The wrapper is MIT;
+MicYou provides the official clients and audio engine; SteamDeckHomebrew provides
+Decky Loader and its API/template. This independent wrapper is MIT-licensed;
 third-party work retains its own [licenses](../THIRD_PARTY_NOTICES.md).
+See the [AI transparency statement](../README.md#development-and-ai-transparency).

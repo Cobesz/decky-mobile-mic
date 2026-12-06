@@ -7,9 +7,12 @@ maintainer approves. Do not alter an existing tag, ZIP, checksum or provenance.
 The tested reference stays immutable. Keep repository visibility private and
 leave historical releases intact until their separate deletion approval.
 
-A regular version uses `0.1.0` in `package.json`, tag `v0.1.0`, release title
-**Decky Mobile Mic v0.1.0 — Initial Public Release**, and asset
-`decky-mobile-mic-v0.1.0.zip`. The release is **not** a prerelease.
+The patch uses `0.1.1` in `package.json`, tag `v0.1.1`, release title
+**Decky Mobile Mic v0.1.1 — Bazzite/Btrfs Setup Fix**, and asset
+`decky-mobile-mic-v0.1.1.zip`. The release is **not** a prerelease.
+The existing v0.1.0 tag, ZIP, checksums and provenance must remain unchanged
+and retrievable; do not rename, replace or delete them for this patch.
+Approval to fix setup does not authorize public visibility or publication.
 Use [release notes](release-notes.md) as the draft text; when posting to GitHub,
 replace relative documentation links with URLs at the exact release tag.
 
@@ -17,16 +20,18 @@ replace relative documentation links with URLs at the exact release tag.
 
 1. Merge the approved PR to main. Check that the release tree matches the reviewed
    candidate and all required CI checks succeed on the resulting commit.
-2. Create a **lightweight tag** `v0.1.0` on that exact commit, then push it.
+2. Create a **lightweight tag** `v0.1.1` on that exact commit, then push it.
    Do not substitute an annotated tag without revalidating the workflow semantics.
 3. The tag CI checks tag == `v` + package version and HEAD == pushed commit,
    builds a fresh ZIP from the clean committed tree, and records the tag in `SOURCE.json`.
-4. Download the CI artifact `decky-mobile-mic-v0.1.0`. It contains the ZIP,
+4. Download the CI artifact `decky-mobile-mic-v0.1.1`. It contains the ZIP,
    `SHA256SUMS`, and `CI-PROVENANCE.json`. Never rebuild locally for distribution.
 5. Verify the SHA-256, byte size, provenance commit/ref/tag/run ID and every ZIP
    member against `SOURCE.json`. Inspect native-payload exclusion and doc/license links.
-6. Create a **private draft** with `prerelease=false`, the approved notes and only
-   these CI-built assets. Download the uploaded assets again and compare their bytes.
+6. Create a **private draft** with `prerelease=false`, the approved notes and the
+   CI-built ZIP as its only asset. Keep `SHA256SUMS` and `CI-PROVENANCE.json` in the
+   CI artifact and private maintainer archive, not among end-user release assets.
+   Download the uploaded ZIP again and compare its bytes.
 
 `SOURCE.json` enumerates hashes of all other members, not itself. CI provenance
 records the outer ZIP hash and size. These checks provide traceability, not an
@@ -41,7 +46,7 @@ local source checkouts at Decky loader-api v1.1.3 and MicYou v2.2.3:
 ```sh
 python3 scripts/package-plugin.py --source-commit "$(git rev-parse HEAD)" \
   --decky-api-source ../loader-api --micyou-source ../MicYou \
-  --release-tag v0.1.0 --output ../decky-mobile-mic-local-verification.zip
+  --release-tag v0.1.1 --output ../decky-mobile-mic-local-verification.zip
 ```
 
 The packager verifies pins and source notices, installs locked dependencies,
@@ -62,9 +67,10 @@ Do not reuse previous build acceptance as acceptance of this artifact.
 - Stop both modes; listener and own helpers disappear; original input is restored.
 
 Extended reboot, reload, crash and uninstall checks remain separate
-[hardware gates](compatibility.md#acceptance-of-the-exact-010-zip).
-The maintainer’s reference-build acceptance on Steam Machine and Bazzite desktop
-is separate from acceptance of the new ZIP.
+[hardware gates](compatibility.md#acceptance-of-the-exact-011-zip).
+The maintainer’s successful v0.1.0 Steam Machine test and earlier reference-build
+Bazzite desktop acceptance are separate from acceptance of the new ZIP. The isolated
+Bazzite provisioning diagnostic did not start a server or test audible audio.
 
 ## Historical archive and deletion gate
 
@@ -73,6 +79,7 @@ checksums, source/provenance and relevant CI evidence outside the public reposit
 Preserve Git objects in a tested bundle and confirm the rollback references restore.
 Record missing evidence. A branch in this repository is not a private archive.
 
+The v0.1.0 release is excluded from historical deletion for this patch.
 Only after the new draft is validated, rollback is verified and the maintainer
 approves an **exact deletion list**, remove historical releases/drafts and approved
 refs/artifacts. Read back the list after deletion. Do not delete main or the new

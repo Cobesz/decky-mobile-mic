@@ -137,6 +137,70 @@ class DependencyTests(unittest.TestCase):
         self.assertEqual(self.manager.download_count, 1)
         self.assert_no_stage()
 
+    def test_refreshes_publish_directory_handle_before_layout_verification(self):
+        # Reproduce an open-empty-directory handle returning a stale empty
+        # listing after child creation, without depending on the host filesystem.
+        real_open, real_close, real_listdir = os.open, os.close, os.listdir
+        held = {"fd": None, "live": False, "refreshes": 0}
+
+        def tracked_open(name, flags, mode=0o777, *, dir_fd=None):
+            fd = real_open(name, flags, mode, dir_fd=dir_fd)
+            if name == "publish" and flags & os.O_DIRECTORY:
+                held.update(fd=fd, live=True)
+            elif name == "." and held["live"] and dir_fd == held["fd"]:
+                held["refreshes"] += 1
+            return fd
+
+        def tracked_close(fd):
+            if held["live"] and fd == held["fd"]:
+                held["live"] = False
+            return real_close(fd)
+
+        def stale_listdir(path):
+            if held["live"] and path == held["fd"]:
+                return []
+            return real_listdir(path)
+
+        with mock.patch.object(dep.os, "open", side_effect=tracked_open), \
+                mock.patch.object(dep.os, "close", side_effect=tracked_close), \
+                mock.patch.object(dep.os, "listdir", side_effect=stale_listdir):
+            installed = self.ensure()
+            self.assertEqual(self.manager.verified_root(), installed)
+        self.assertGreater(held["refreshes"], 0)
+        self.assertFalse(held["live"])
+        self.assert_no_stage()
+
+    def test_listing_handle_must_reference_the_original_directory(self):
+        with dep._fd(self.base, dep._DIR) as source:
+            with mock.patch.object(dep.os.path, "samestat", return_value=False):
+                with self.assertRaisesRegex(dep.DependencyError, "directory changed"):
+                    dep._walk(source, {}, {}, self.cancelled)
+            # Verification must never close the caller's directory handle.
+            self.assertTrue(stat.S_ISDIR(os.fstat(source).st_mode))
+
+    def test_listing_failure_closes_fresh_handle_but_not_source(self):
+        real_open, real_close = os.open, os.close
+        opened, closed = [], []
+
+        def tracked_open(*args, **kwargs):
+            fd = real_open(*args, **kwargs)
+            opened.append(fd)
+            return fd
+
+        def tracked_close(fd):
+            closed.append(fd)
+            return real_close(fd)
+
+        with dep._fd(self.base, dep._DIR) as source:
+            with mock.patch.object(dep.os, "open", side_effect=tracked_open), \
+                    mock.patch.object(dep.os, "close", side_effect=tracked_close), \
+                    mock.patch.object(dep.os, "listdir", side_effect=OSError("diagnostic failure")):
+                with self.assertRaisesRegex(OSError, "diagnostic failure"):
+                    dep._walk(source, {}, {}, self.cancelled)
+            self.assertEqual(opened, closed)
+            self.assertEqual(len(opened), 1)
+            self.assertTrue(stat.S_ISDIR(os.fstat(source).st_mode))
+
     def test_corrupt_index_is_repaired_without_executing_the_selected_path(self):
         original = self.ensure()
         (self.cache / self.manager.index).write_bytes(b"not a valid cache index")

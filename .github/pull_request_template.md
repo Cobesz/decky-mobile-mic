@@ -1,10 +1,10 @@
-## Change and reason
+## What changed and why
 
-<!-- Keep the scope focused. Mention setup, audio routing or network-exposure changes. -->
+<!-- Keep the scope focused. Call out changes to setup, audio routing, or network exposure. -->
 
-## Checks actually performed
+## Verification
 
-<!-- List tests, failures, skips and unverified behavior. For device tests include OS,
-Decky/plugin versions and mode; separate setup, client connection and audible input. -->
+<!-- List checks performed and any failures, skips, or unverified behavior.
+For connection/audio changes, include software versions and the connection method. -->
 
-- [ ] No QR codes, local addresses, client history, recordings, credentials or sensitive logs are attached.
+- [ ] No QR codes, local addresses, client history, recordings, credentials, or sensitive logs are attached.

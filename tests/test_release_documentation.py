@@ -1,4 +1,5 @@
-"""Offline release documentation and package-input contracts."""
+"""Offline contracts for timeless product documentation and release inputs."""
+import ast
 import importlib
 import json
 import re
@@ -11,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
 package = importlib.import_module('package-plugin')
 sys.path.pop(0)
+LATEST = 'https://github.com/Cobesz/decky-mobile-mic/releases/latest'
 
 
 def anchors(text):
@@ -24,12 +26,15 @@ def anchors(text):
     return result
 
 
+def documents():
+    return (list(ROOT.glob('*.md')) + list((ROOT / 'docs').rglob('*.md'))
+            + list((ROOT / '.github').rglob('*.md')))
+
+
 class ReleaseDocumentationTests(unittest.TestCase):
     def test_internal_markdown_links_and_anchors(self):
-        docs = list(ROOT.glob('*.md')) + list((ROOT / 'docs').glob('*.md'))
-        for path in docs:
-            text = path.read_text()
-            for link in re.findall(r'!?\[[^\]]*\]\(([^\s)]+)\)', text):
+        for path in documents():
+            for link in re.findall(r'!?\[[^\]]*\]\(([^\s)]+)\)', path.read_text()):
                 url = urlsplit(link)
                 if url.scheme or url.netloc:
                     continue
@@ -41,33 +46,93 @@ class ReleaseDocumentationTests(unittest.TestCase):
 
     def test_regular_release_metadata_and_required_sources(self):
         version = json.loads((ROOT / 'package.json').read_text())['version']
-        self.assertEqual(version, '0.1.1')
-        self.assertIn('v0.1.0 — Initial public release', (ROOT / 'CHANGELOG.md').read_text())
-        self.assertIn('v0.1.1 — Bazzite/Btrfs setup fix', (ROOT / 'CHANGELOG.md').read_text())
-        self.assertEqual(package.validate_package_version(version, 'v0.1.1'), version)
-        for name in ('docs/user-guide.md', 'docs/release-notes.md',
-                     'docs/development.md', 'docs/releasing.md'):
-            text = (ROOT / name).read_text()
-            with self.subTest(document=name):
-                self.assertIn(f'decky-mobile-mic-v{version}.zip', text)
-                self.assertNotIn('decky-mobile-mic-v0.1.0.zip', text)
-        compatibility = (ROOT / 'docs/compatibility.md').read_text()
-        self.assertIn('## Acceptance of the exact 0.1.1 ZIP', compatibility)
-        self.assertIn('not hardware\nacceptance of the 0.1.1 ZIP', compatibility)
-        self.assertIn('The v0.1.0 release is excluded from historical deletion',
-                      (ROOT / 'docs/releasing.md').read_text())
+        self.assertRegex(version, r'^\d+\.\d+\.\d+$')
+        self.assertEqual(package.validate_package_version(version, f'v{version}'), version)
+        changelog = (ROOT / 'CHANGELOG.md').read_text()
+        self.assertIn(f'v{version}', changelog)
+        self.assertIn('v0.1.0 — Initial public release', changelog)
+        self.assertIn('v0.1.1 — Bazzite/Btrfs setup fix', changelog)
         for name in package.WRAPPER:
             self.assertTrue((ROOT / name).is_file(), name)
         self.assertEqual(json.loads((ROOT / 'plugin.json').read_text())['name'], 'Decky Mobile Mic')
 
-    def test_public_readme_is_explicit_about_ai_safety_and_install_asset(self):
+    def test_general_documentation_is_timeless_and_uses_the_published_release(self):
+        for path in documents():
+            if path.name in ('CHANGELOG.md', 'release-notes.md', 'THIRD_PARTY_NOTICES.md'):
+                continue
+            with self.subTest(document=str(path.relative_to(ROOT))):
+                text = path.read_text()
+                self.assertNotRegex(text, r'\bv?0\.\d+\.\d+(?:-alpha[^\s]*)?\b')
+                self.assertNotRegex(text, r'decky-mobile-mic-v\d[^\s`)]*\.zip')
+                self.assertNotRegex(text, r'(?i)maintainer reports|isolated.*diagnostic|new.*ZIP.*(?:has not|not yet).*acceptance')
+        for name in ('README.md', 'docs/user-guide.md'):
+            text = (ROOT / name).read_text()
+            self.assertIn(LATEST, text)
+            self.assertIn('Assets', text)
+            self.assertIn('Source code', text)
         readme = (ROOT / 'README.md').read_text()
-        for phrase in ('AI assistance', 'not a quality guarantee',
-                       'not authenticated', 'unencrypted', 'official releases',
-                       'Source code (zip)', 'Bazzite desktop'):
-            self.assertIn(phrase, readme)
-        for path in (ROOT / 'README.md', ROOT / 'docs/user-guide.md', ROOT / 'docs/release-notes.md'):
-            self.assertNotRegex(path.read_text(), r'(?i)experimental alpha|v0\.1\.0-alpha')
+        self.assertIn('Developer mode', readme)
+        self.assertIn('Ready', readme)
+        self.assertRegex(readme, r'(?i)not.*Decky Store')
+
+    def test_primary_presentation_has_no_compatibility_section_or_internal_reports(self):
+        for name in ('README.md', 'docs/release-notes.md'):
+            text = (ROOT / name).read_text()
+            with self.subTest(document=name):
+                self.assertNotRegex(text, r'(?im)^#{1,6}\s+Compatibility\b')
+                self.assertNotRegex(text, r'(?i)hardware acceptance|inode|directory handle|internal gate|audit result')
+
+    def test_readme_keeps_explicit_ai_responsibility_credits_and_safety(self):
+        text = (ROOT / 'README.md').read_text()
+        for phrase in ('AI assistance', 'OpenCode', 'maintainer', 'MicYou', 'SteamDeckHomebrew',
+                       'LICENSE', 'THIRD_PARTY_NOTICES.md', 'SECURITY.md'):
+            self.assertIn(phrase, text)
+        self.assertRegex(text.lower(), r'substantial.*ai assistance')
+        self.assertIn('unencrypted', text)
+        self.assertRegex(text, r'not authenticated|no.*authentication')
+
+    def test_central_guide_preserves_network_privacy_and_real_requirements(self):
+        text = (ROOT / 'docs/user-guide.md').read_text().lower()
+        for phrase in ('trusted', 'authenticat', 'unencrypted', 'self-signed', 'internet',
+                       'history', 'off by default', 'record', 'microphone'):
+            self.assertIn(phrase, text)
+        requirements = text + (ROOT / 'docs/compatibility.md').read_text().lower()
+        for phrase in ('glibc', '2.43', 'x86-64', 'pipewire', 'pulse', 'alsa'):
+            self.assertIn(phrase, requirements)
+        self.assertIn('private', (ROOT / 'SECURITY.md').read_text().lower())
+
+    def test_public_connection_labels_and_generated_readme_are_consistent(self):
+        paths = documents() + [ROOT / 'src/index.tsx', ROOT / '.github/ISSUE_TEMPLATE/bug_report.yml']
+        for path in paths:
+            if path.name == 'CHANGELOG.md':  # Historical entries stay historical.
+                continue
+            with self.subTest(document=str(path.relative_to(ROOT))):
+                self.assertNotRegex(path.read_text(), r'MicYou app\s*/\s*Wi-Fi|Phone browser\s*/\s*Web')
+        source = (ROOT / 'src/index.tsx').read_text()
+        for label in ('MicYou app', 'Phone browser',
+                      'Use only on trusted local networks. Connections are not authenticated.'):
+            self.assertIn(label, source)
+        issue = (ROOT / '.github/ISSUE_TEMPLATE/bug_report.yml').read_text()
+        self.assertIn('- MicYou app\n', issue)
+        self.assertIn('- Phone browser\n', issue)
+        tree = ast.parse((ROOT / 'scripts/package-developer-zip.py').read_text())
+        generated = next(node.value.value for node in ast.walk(tree) if isinstance(node, ast.Assign)
+                         and any(isinstance(t, ast.Name) and t.id == 'readme' for t in node.targets))
+        self.assertIn('MicYou app or Phone browser', generated)
+        self.assertNotRegex(generated, r'Wi-Fi mode|Web \(mobile browser\)|Wi-Fi \(MicYou app\)')
+
+    def test_patch_notes_are_short_and_do_not_duplicate_the_release_title(self):
+        text = (ROOT / 'docs/release-notes.md').read_text()
+        self.assertGreaterEqual(len(text.split()), 50)
+        self.assertLessEqual(len(text.split()), 150)
+        self.assertNotRegex(text, r'(?m)^#\s')
+        for phrase in ('Bazzite', 'MicYou app', 'Phone browser', 'Assets', 'Decky Loader'):
+            self.assertIn(phrase, text)
+
+    def test_no_public_agent_instructions(self):
+        for name in ('AGENTS.md', 'CLAUDE.md', 'GEMINI.md', '.cursorrules',
+                     '.github/copilot-instructions.md', '.claude', '.cursor/rules'):
+            self.assertFalse((ROOT / name).exists(), name)
 
 
 if __name__ == '__main__':

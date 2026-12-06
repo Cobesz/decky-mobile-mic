@@ -18,8 +18,8 @@ body:
     attributes:
       label: Connection method
       options:
-        - MicYou app / Wi-Fi
-        - Phone browser / Web
+        - MicYou app
+        - Phone browser
         - Both or not yet connected
     validations:
       required: true

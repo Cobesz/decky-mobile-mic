@@ -1,24 +1,25 @@
 # Contributing to Decky Mobile Mic
 
-Search existing issues first. Keep reports and patches focused. Report suspected
-vulnerabilities privately through [Security](SECURITY.md), not a bug or PR.
-Do not share active QR codes, local addresses, phone names, history, or recordings.
+Search existing issues before opening a report or proposing a change. Keep patches
+focused, and discuss changes to setup, audio routing, network exposure, or dependency
+pins before implementing them. The plugin controls the official MicYou server;
+its audio engine and phone clients belong upstream.
 
-The wrapper controls the official MicYou server; the audio engine and phone clients
-belong upstream. Discuss changes to setup, network exposure or audio routing before
-implementing them. Do not add a native binary or change a dependency pin casually.
+Report vulnerabilities privately through the [security policy](SECURITY.md), not
+in an issue or pull request. Never attach active QR codes, local addresses, client
+history, recordings, credentials, or unsanitized logs.
 
 ## Development
 
-Follow [development and architecture](docs/development.md) for the pinned tools,
-clean-checkout tests, optional isolated audio tests, source relinking and code map.
-Use [releasing](docs/releasing.md) for the CI-built installation ZIP.
-Do not commit generated bundles, dependencies, downloads, logs or device settings.
+Follow [development and architecture](docs/development.md) for pinned tools,
+clean-checkout test commands, isolated audio tests, packaging, and frontend
+relinking. See [releasing](docs/releasing.md) for the official CI-built ZIP.
+Do not commit generated bundles, dependencies, downloaded runtimes, or device settings.
 
-A PR should explain the change, list tests actually run, and identify skips or
-unverified behavior. For device testing, give the OS, Decky Loader and plugin versions
-and connection mode. Report installation, startup, client connection and audible
-input separately. A green indicator or passing container test is not a hardware test.
+A pull request should explain what changed and why, list checks performed, and
+note any failures, skips, or behavior not verified. For connection or audio reports,
+include OS, Decky Loader, plugin, and client versions and the connection method.
+Distinguish a connection indicator from audible input in the receiving app.
 
-AI-assisted contributions are welcome. Explain the behavior and verify the result;
-the contributor remains responsible for the patch. Independent reviews are welcome.
+AI-assisted contributions are welcome. Understand and verify the submitted work;
+the contributor remains responsible for the patch.

@@ -12,8 +12,8 @@ Game Mode menu. Download → Install → Connect → Talk.
 ## Install and connect
 
 Download `decky-mobile-mic-v0.1.0.zip` under **Assets**, not **Source code (zip)**.
-With Decky Loader installed, enable **General → Developer Mode** in Decky settings,
-then use **Developer → Install Plugin from ZIP File**. Open the plugin online and
+With Decky Loader installed, enable **General → Developer mode** in Decky settings,
+then open **Developer** and select **Browse** beside **Install Plugin from ZIP File**. Open the plugin online and
 wait for Ready. Choose a mode, press Start, and connect the app or scan the Web QR.
 Select **Decky Mobile Mic** or **MicYouVirtualMic** in your receiving app and test
 its input. Choose Stop server when finished. See the [user guide](user-guide.md).

@@ -6,8 +6,9 @@ installation walkthrough, see the [README](../README.md#install).
 ## First setup
 
 Download the installable `decky-mobile-mic-v0.1.0.zip` from the official release,
-not **Source code (zip)**. In Decky settings, enable **General → Developer Mode**,
-then choose **Developer → Install Plugin from ZIP File**. Keep the ZIP unextracted.
+not **Source code (zip)**. In Decky settings, enable **General → Developer mode**,
+then open **Developer** and select **Browse** beside **Install Plugin from ZIP File**.
+Keep the ZIP unextracted.
 This is a manual ZIP installation, not a Decky Store listing.
 
 Open the plugin while online. It downloads about 132 MB from the official MicYou
@@ -45,6 +46,8 @@ cannot verify it. Never install a system-wide trust certificate or disable brows
 security to make this work. If the browser cannot safely open the page and grant
 microphone permission, use the MicYou app instead. HTTPS encrypts Web traffic;
 it does not authenticate the phone or make the service safe on a public network.
+MicYou may cache the certificate and private key locally in its configuration
+directory. Keep that configuration private; do not attach it to bug reports.
 Close the tab and remove saved microphone permission when you no longer need it.
 
 ## Privacy and safety
@@ -60,7 +63,9 @@ The wrapper controls server lifetime and connection status; it does not implemen
 audio recording or store audio recordings. Audio capture and streaming are handled
 by the MicYou phone/browser client and its server. This is not a blanket claim
 about every upstream client feature, a browser extension, or the receiving app.
-Check the privacy settings of the client and app you use.
+Check the privacy settings of the client and app you use. Upstream echo cancellation
+can also use computer speaker output as a reference; no-computer-audio-capture is
+not a claim this wrapper makes.
 
 ### Optional client history
 

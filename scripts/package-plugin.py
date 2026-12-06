@@ -141,11 +141,11 @@ def write_plugin(output, files, meta):
 
 def build_tree(wrapper, commit, decky_source, micyou_source, output, release_tag=None):
     validate_release_tag(release_tag)
+    version = json.loads(wrapper['package.json'])['version']
+    validate_package_version(version, release_tag)
     # Reuse the audited npm/source pin and bundle inventory checks. This import
     # is intentionally build-only: the shipped relinker does not need the kit.
     kit = __import__('package-alpha-kit')
-    version = json.loads(wrapper['package.json'])['version']
-    validate_package_version(version, release_tag)
     lock = json.loads(wrapper['upstream/artifact-lock.json'])
     upstream = lock['upstream']
     require(git(micyou_source, 'rev-parse', f"refs/tags/{upstream['tag']}^{{commit}}").decode().strip() == upstream['commit'],

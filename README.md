@@ -30,8 +30,9 @@ Version 0.1.0 is an early public release, not a promise of universal compatibili
 You need [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader) first.
 
 1. Download the plugin ZIP above and keep it unextracted.
-2. Open Decky’s settings. Under **General**, enable **Developer Mode**.
-3. Open **Developer → Install Plugin from ZIP File** and select the ZIP.
+2. Open Decky’s settings. Under **General**, enable **Developer mode**.
+3. Open **Developer**, then select **Browse** beside **Install Plugin from ZIP File**.
+   Choose the ZIP.
 4. Open **Decky Mobile Mic** while connected to the internet.
 5. Wait for automatic setup to reach **Ready** before starting the server.
 

@@ -227,7 +227,7 @@ function ConnectionAddresses({ mode, details }: { mode: Mode; details: Details |
     const ipv4 = details?.mode === "wifi" ? details.endpoints.filter(isIPv4Endpoint) : [];
     const endpoint = ipv4.length === 1 ? ipv4[0] : null;
     return <PanelSectionRow><div style={rowText}>
-      <b>MicYou app / Wi-Fi</b><br />Open MicYou on your phone and use discovery on the same local network.
+      <b>MicYou app</b><br />Open MicYou on your phone and use discovery on the same local network.
       {endpoint && <div>Manual host: {endpoint.host}<br />Port: {endpoint.port}</div>}
     </div></PanelSectionRow>;
   }
@@ -235,19 +235,19 @@ function ConnectionAddresses({ mode, details }: { mode: Mode; details: Details |
   const endpoint = details?.mode === "web" && details.endpoints.length === 1 ? details.endpoints[0] : null;
   if (!endpoint || !isIPv4Endpoint(endpoint) || endpoint.url !== `https://${endpoint.host}:${endpoint.port}`) {
     return <PanelSectionRow><div style={rowText}>
-      <b>Phone browser / Web</b><br /><span role="status">No verified IPv4 address is available for a QR code. Check that the Deck and phone are on the same local network with IPv4, or use MicYou app / Wi-Fi.</span>
+      <b>Phone browser</b><br /><span role="status">No verified IPv4 address is available for a QR code. Check that the Deck and phone are on the same local network with IPv4, or use MicYou app.</span>
     </div></PanelSectionRow>;
   }
   const { url } = endpoint;
   return <PanelSectionRow><div style={{ ...rowText, textAlign: "center" }}>
-    <b>Phone browser / Web</b><br />Scan with your phone’s camera, or enter the HTTPS address in its browser.
+    <b>Phone browser</b><br />Scan with your phone’s camera, or enter the HTTPS address in its browser.
     <div style={{ margin: "8px auto", width: 176, maxWidth: "100%", lineHeight: 0 }}>
       <QRCodeSVG value={url} size={176} marginSize={4} level="M" bgColor="#ffffff" fgColor="#000000"
         style={{ display: "block", width: "100%", height: "auto" }}
-        xmlns="http://www.w3.org/2000/svg" title="QR code for the Web connection" aria-label="QR code for the Web connection" />
+        xmlns="http://www.w3.org/2000/svg" title="QR code for Phone browser" aria-label="QR code for Phone browser" />
     </div>
     <div>{url}</div>
-    <div style={{ marginTop: "4px" }}>This QR is not for native MicYou-app pairing.</div>
+    <div style={{ marginTop: "4px" }}>This QR code is for Phone browser, not MicYou app.</div>
   </div></PanelSectionRow>;
 }
 
@@ -260,7 +260,7 @@ function Diagnostics({ status, busy, error, expanded, toggle }: {
       {expanded ? "Hide Diagnostics" : "Show Diagnostics"}
     </ButtonItem></PanelSectionRow>
     {expanded && <PanelSectionRow><div style={rowText}>
-      <div>Server process: {busy ? running ? "Stopping…" : "Starting…" : !status ? "Unknown" : running ? "Running" : status.status === "error" ? "Error" : "Stopped"}{running && !busy && status.mode ? ` (${status.mode})` : ""}.</div>
+      <div>Server process: {busy ? running ? "Stopping…" : "Starting…" : !status ? "Unknown" : running ? "Running" : status.status === "error" ? "Error" : "Stopped"}{running && !busy && status.mode ? ` (${status.mode === "wifi" ? "MicYou app" : "Phone browser"})` : ""}.</div>
       {running && !busy && <div>Client telemetry: {status.connection?.state ?? "unknown"}.</div>}
       {(error || status?.error) && <div role="alert" style={{ color: "#ffb4ab" }}>{error || status?.error}</div>}
     </div></PanelSectionRow>}
@@ -309,7 +309,7 @@ function Content() {
     void action(() => startServer(mode, saveHistory));
   };
   const connection = status?.connection;
-  const serverAction = <PanelSectionRow><ButtonItem layout="below" disabled={!status || busy || (!running && (!dependencyReady || mode === null))} onClick={toggleServer}>{busy ? "Please wait…" : running ? "Stop server" : !status ? "Server status unavailable" : !dependencyReady ? "MicYou setup required" : mode === null ? "Select a connection mode" : `Start ${mode === "wifi" ? "Wi-Fi" : "Web"}`}</ButtonItem></PanelSectionRow>;
+  const serverAction = <PanelSectionRow><ButtonItem layout="below" disabled={!status || busy || (!running && (!dependencyReady || mode === null))} onClick={toggleServer}>{busy ? "Please wait…" : running ? "Stop server" : !status ? "Server status unavailable" : !dependencyReady ? "MicYou setup required" : mode === null ? "Select a connection mode" : `Start ${mode === "wifi" ? "MicYou app" : "Phone browser"}`}</ButtonItem></PanelSectionRow>;
   return <PanelSection title="Decky Mobile Mic">
     <ClientIndicator status={status} busy={busy} checking={!status && !error} />
     {running && serverAction}
@@ -317,8 +317,8 @@ function Content() {
     <PanelSectionRow><div role="status" style={{ padding: "8px 12px" }}>{retrying ? "Requesting MicYou setup…" : dependency ? dependencyLabels[dependency.phase] : "Checking MicYou setup…"}</div></PanelSectionRow>
     {(dependencyError || dependency?.error) && <PanelSectionRow><div role="alert" style={{ color: "#ffb4ab", padding: "8px 12px", overflowWrap: "anywhere" }}>{dependencyError || dependency?.error}</div></PanelSectionRow>}
     {!running && dependency?.phase === "error" && dependency.retryable && <PanelSectionRow><ButtonItem layout="below" disabled={!status || busy || retrying} onClick={() => void controller.current?.retrySetup()}>Retry MicYou setup</ButtonItem></PanelSectionRow>}
-    <PanelSectionRow><ButtonItem layout="below" disabled={busy || running} onClick={() => chooseMode("wifi")}>MicYou app / Wi-Fi{mode === "wifi" ? " ✓" : ""}</ButtonItem></PanelSectionRow>
-    <PanelSectionRow><ButtonItem layout="below" disabled={busy || running} onClick={() => chooseMode("web")}>Phone browser / Web{mode === "web" ? " ✓" : ""}</ButtonItem></PanelSectionRow>
+    <PanelSectionRow><ButtonItem layout="below" disabled={busy || running} onClick={() => chooseMode("wifi")}>MicYou app{mode === "wifi" ? " ✓" : ""}</ButtonItem></PanelSectionRow>
+    <PanelSectionRow><ButtonItem layout="below" disabled={busy || running} onClick={() => chooseMode("web")}>Phone browser{mode === "web" ? " ✓" : ""}</ButtonItem></PanelSectionRow>
 
     {!running && mode !== null && status?.history_persistence_available && <PanelSectionRow><ToggleField label="Save client history for this session" description="Off by default. Keeps up to 128 most recently seen entries on this device, including connection times and app platform and IP address." checked={rememberClients} disabled={busy} onChange={setRememberClients} /></PanelSectionRow>}
     {!running && serverAction}
@@ -331,7 +331,7 @@ function Content() {
         const color = presence === "Online" ? "#80c080" : "#999";
         return <div key={row.key} style={{ padding: "6px 0", color }}>
           <span aria-label={presence}>●</span> <span>{presence}</span>{" "}
-          {row.alias || (row.client_type === "web" ? "Browser clients" : `${row.label || "MicYou Mobile"} · ${row.ip || "IP unavailable"}`)}
+          {row.alias || (row.client_type === "web" ? "Phone browser clients" : `${row.label || "MicYou Mobile"} · ${row.ip || "IP unavailable"}`)}
           {row.client_type === "web" && presence === "Online" ? ` (${connection?.count})` : ""}<br />
           <input aria-label="Client alias" defaultValue={row.alias} maxLength={80} placeholder="Local alias" onBlur={e => {
             const alias = e.currentTarget.value;

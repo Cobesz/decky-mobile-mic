@@ -274,14 +274,14 @@ test('technical Diagnostics stay out of the collapsed tree behind a Decky button
   assert.equal(text(render()), 'Show Diagnostics');
   button.onClick();
   assert.equal(nodes(render(), 'button')[0]['aria-expanded'], true);
-  assert.match(text(render()), /Hide Diagnostics.*Server process: Running \(web\).*Client telemetry: connected.*Address RPC failed/);
+  assert.match(text(render()), /Hide Diagnostics.*Server process: Running \(Phone browser\).*Client telemetry: connected.*Address RPC failed/);
 });
 
 test('both modes start after selection alone; setup and optional history still gate only their own actions', async t => {
   const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
   Object.defineProperty(globalThis, 'window', { configurable: true, value: { setInterval: () => 1, clearInterval: () => {} } });
   t.after(() => previousWindow ? Object.defineProperty(globalThis, 'window', previousWindow) : delete globalThis.window);
-  for (const [mode, label, startLabel] of [['wifi', 'MicYou app / Wi-Fi', 'Start Wi-Fi'], ['web', 'Phone browser / Web', 'Start Web']]) {
+  for (const [mode, label, startLabel] of [['wifi', 'MicYou app', 'Start MicYou app'], ['web', 'Phone browser', 'Start Phone browser']]) {
     let cursor = 0, mount = true, cleanup, running = null, setup = { ...ready, phase: 'preparing' };
     const state = [], ref = { current: null }, calls = [];
     const { Content } = loadFrontend(undefined, {
@@ -390,6 +390,40 @@ test('expired status and address reads clear stale data without piling up RPCs o
   await h.refreshServer();
   assert.deepEqual(indicator(h.state.status), ['#80d89a', '●Connected']);
   assert.deepEqual(h.state.details, address('web'));
+});
+
+test('connection guidance and QR accessibility use the public names without changing transport values', () => {
+  const native = ConnectionAddresses({ mode: 'wifi', details: address('wifi') });
+  const browser = ConnectionAddresses({ mode: 'web', details: address('web') });
+  const missing = ConnectionAddresses({ mode: 'web', details: null });
+  assert.equal(text(nodes(native, 'b')[0].children), 'MicYou app');
+  for (const tree of [browser, missing]) {
+    assert.equal(text(nodes(tree, 'b')[0].children), 'Phone browser');
+    assert.doesNotMatch(text(tree), /MicYou app \/ Wi-Fi|Phone browser \/ Web/);
+  }
+  assert.match(text(missing), /or use MicYou app\./);
+  const [qr] = nodes(browser, 'qr');
+  assert.equal(qr.title, 'QR code for Phone browser');
+  assert.equal(qr['aria-label'], qr.title);
+  assert.equal(qr.value, 'https://192.0.2.1:8443');
+  assert.match(text(browser), /This QR code is for Phone browser, not MicYou app\./);
+  for (const [mode, label] of [['wifi', 'MicYou app'], ['web', 'Phone browser']]) {
+    assert.match(text(Diagnostics({ status: status(mode, 1), busy: false, error: null, expanded: true, toggle: () => {} })),
+      new RegExp(`Server process: Running \\(${label}\\)`));
+  }
+});
+
+test('history presentation uses Phone browser while preserving stored records and custom aliases', () => {
+  const original = JSON.stringify(row);
+  const render = historyRow => loadFrontend(undefined, {
+    useState: initial => [initial && typeof initial === 'object' && 'history' in initial
+      ? { ...initial, status: status('web', 2), history: [historyRow], dependency: ready } : initial, assert.fail],
+    useRef: initial => ({ current: initial }), useEffect: () => {},
+  }).Content();
+  assert.match(text(render(row)), /Phone browser clients/);
+  assert.match(text(render({ ...row, alias: 'My phone' })), /My phone/);
+  assert.doesNotMatch(text(render({ ...row, alias: 'My phone' })), /Phone browser clients/);
+  assert.equal(JSON.stringify(row), original);
 });
 
 test('one verified Web address renders automatically; address, port and stop changes never reuse an old QR', async () => {

@@ -20,7 +20,7 @@ set `DECODE_WEB_QR=1`, `QR_TEST_ROOT` to an isolated npm prefix containing
 `react@18.3.1`, `react-dom@18.3.1`, `qrcode.react@4.2.0`, `@resvg/resvg-js`,
 and `PYTHON` to an interpreter with OpenCV and NumPy. Clear conflicting
 `PYTHONPATH` settings. It decodes a real rendered SVG using test-only addresses.
-Do not confuse the default suite’s skip with an optical pass.
+Inspect skips when checking QR changes.
 
 For exact AppImage extraction tests, mount the official locked bytes read-only and
 set `MICYOU_APPIMAGE_FIXTURE` to that path. Isolated audio tests additionally use
@@ -39,18 +39,20 @@ Never run isolated tests against a real user’s audio session.
 | `plugin/main.py` | Dependency lifecycle, server supervisor, status, endpoints and opt-in history |
 | `plugin/dependency.py` | Locked download/extraction, file verification and runtime preflight |
 | `plugin/server_guardian.py` | Ownership lock, child process lifetime and scoped display-label helper |
-| `src/index.tsx` | Approved Decky UI, live status and automatic Web QR |
+| `src/index.tsx` | Decky UI, live status and automatic browser QR |
 | `upstream/artifact-lock.json` | Official MicYou source/artifact/output hashes and sizes |
 | `scripts/package-plugin.py` | Current wrapper-only installation ZIP and local frontend relinker |
 | `.github/workflows/ci.yml` | Tests and tag-bound build/provenance |
 | `tests/` | Runtime, frontend and package regressions; no device recordings |
 
-Historical tools `assemble-alpha.py`, `package-alpha-kit.py`,
-`package-developer-zip.py` and `ci-check-exact-package.py` remain as developer/test
-compatibility fixtures. They are **not** the release or end-user installation path.
-The current packager reuses source-pin and bundle-inventory checks from the kit
-module; retaining it avoids an unrelated build refactor. Do not distribute a
-locally assembled native ZIP. Normal users install only the official CI-built ZIP.
+Use `scripts/package-plugin.py` for the wrapper-only installation ZIP. Its
+`WRAPPER` allowlist defines committed package inputs; `validate_members()` admits
+only those files, the compiled frontend/sourcemap, pinned API sources, and the
+required notices. It rejects native payloads and unexpected archive paths.
+The packager imports source-pin and bundle-inventory checks from
+`package-alpha-kit.py`; keep that build dependency when working from source.
+Other assembly scripts are not the release or end-user installation path.
+Do not distribute locally assembled native payloads as plugin releases.
 
 The display identity is **Decky Mobile Mic**, the npm package is
 `decky-mobile-mic`, and the ZIP root/settings identity remains `micyou-decky`.
@@ -60,9 +62,18 @@ They are deliberately different. Preserve settings and runtime ownership checks.
 
 The ZIP ships wrapper sources, compiled frontend, library sources and notices,
 not the MicYou executable or AppImage. Setup downloads the official MicYou v2.2.3
-AppImage, verifies its full size/hash, runs its extraction runtime in a constrained
-non-root worker, and verifies only the five allowlisted output files before atomic
-activation. No system package installation, OS modification or MicYou fork is used.
+AppImage over HTTPS from the official release endpoint, with redirects restricted
+to approved GitHub asset hosts. It verifies the full size and SHA-256, executes
+the verified AppImage inode for extraction in a time/resource-limited non-root
+worker with no added privileges, and verifies the five allowlisted output files
+before atomic activation. The worker is **not an OS sandbox**: the pinned upstream
+extraction runtime executes code. The SHA-256 anchor is shipped inside the plugin,
+not an independent upstream signature. No system package installation, OS
+modification, or MicYou fork is used.
+
+Runtime layout validation must list through a fresh no-follow directory handle
+after population and confirm its inode identity. Preserve the strict layout,
+size, hash, ownership, and permission checks; do not bypass them for a filesystem.
 
 `ensure()` must pass before Ready. `verified_root()` rehashes and preflights again
 on Start; it cannot repair/download. ELF loader diagnostics (not just exit status),
@@ -70,7 +81,7 @@ ALSA PCM/control modules, tool versions and the user PipeWire Core are checked.
 Each native preflight subprocess is time-bounded. It does not open audio devices,
 create nodes, start a server or change defaults. Host/session failures retain a
 verified generation. Library-floor failures are non-retryable; other failures use
-explicit diagnostics. See [compatibility](compatibility.md).
+explicit diagnostics. See [system requirements](compatibility.md).
 
 ## Process lifetime and limits
 
@@ -91,7 +102,7 @@ read end for draining after backend death. A guardian crash therefore does not
 break the CLI’s cleanup writes. Stop performs session recovery before closing
 that reader. Reaping is serialized before a new Start can acquire the same state.
 
-Known limits retained from the functional baseline:
+Cleanup limits:
 
 - If the guardian dies before the backend records the CLI identity, only the kernel
   parent-death signal is available. Startup can leave a virtual sink object until
@@ -100,13 +111,8 @@ Known limits retained from the functional baseline:
 - Simultaneous backend and guardian loss removes the recovery supervisor. The CLI
   gets SIGINT, but helper cleanup is not independently guaranteed in that case.
 - Forced termination may prevent restoration of the original default input.
-- Setup uses a SHA-256 anchor inside the ZIP, not an independent upstream signature.
 - Cold-start/stop windows are finite; slow hosts can need a retry. Cleanup errors
   must not be presented as successful Stop.
-
-Tests use graceful and signal-ignoring children, listeners and unrelated sentinel
-sessions to distinguish cleanup from accidental killing. Containers are not proof
-of physical audio, exact Steam picker labels, or default restoration on every OS.
 
 ## Audio identity
 
@@ -138,6 +144,9 @@ then run:
 
 ```sh
 set -e
+release_tag="v$(node -p 'JSON.parse(require("fs").readFileSync("package.json", "utf8")).version')"
+original_zip="../../decky-mobile-mic-${release_tag}.zip"
+relinked_zip="../../decky-mobile-mic-${release_tag}-local-relinked.zip"
 pnpm --dir vendor/decky-api install --frozen-lockfile --ignore-scripts
 pnpm --dir vendor/decky-api exec tsc --project tsconfig.json --types react,react-router
 # Replace only this extracted copy’s symlink, never a pnpm store directory.
@@ -145,8 +154,8 @@ test -L node_modules/@decky/api
 unlink node_modules/@decky/api
 ln -s ../../vendor/decky-api node_modules/@decky/api
 pnpm build
-python3 scripts/package-plugin.py --relink-from ../../decky-mobile-mic-v0.1.1.zip \
-  --relinked-dist dist --output ../../decky-mobile-mic-local-relinked.zip
+python3 scripts/package-plugin.py --relink-from "$original_zip" \
+  --relinked-dist dist --output "$relinked_zip"
 ```
 
 The local ZIP replaces only compiled frontend and sourcemap. `SOURCE.json` marks

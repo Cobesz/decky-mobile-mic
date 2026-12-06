@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.1.3 — Simpler Server Controls
+
+- Use **Start server** for both MicYou app and Phone browser.
+- Remove the Diagnostics button and panel; keep the main connection-status indicator.
+
 ## v0.1.2 — Bazzite Setup Fix & UI Improvements
 
 - Fixed automatic setup on affected Bazzite/Btrfs systems.

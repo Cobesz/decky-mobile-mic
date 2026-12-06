@@ -9,7 +9,7 @@ import ts from 'typescript';
 // The archive's frontend source allowlist is index.tsx. Expose its actual helpers
 // in the test compilation only; the Decky bundle keeps its default-only export.
 const source = readFileSync(new URL('../src/index.tsx', import.meta.url), 'utf8');
-const { outputText } = ts.transpileModule(source + '\nexport { createFrontendCoordinator, clientStatus, historyPresence, ClientIndicator, ConnectionAddresses, Diagnostics, Content };', {
+const { outputText } = ts.transpileModule(source + '\nexport { createFrontendCoordinator, clientStatus, historyPresence, ClientIndicator, ConnectionAddresses, Content };', {
   fileName: 'index.tsx',
   compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2020 },
 });
@@ -33,7 +33,7 @@ function loadFrontend(realRequire, hooks = {}, rpc = {}) {
   }, exports);
   return exports;
 }
-const { createFrontendCoordinator, clientStatus, historyPresence, ClientIndicator, ConnectionAddresses, Diagnostics } = loadFrontend();
+const { createFrontendCoordinator, clientStatus, historyPresence, ClientIndicator, ConnectionAddresses } = loadFrontend();
 
 function deferred() {
   let resolve, reject;
@@ -256,32 +256,41 @@ test('invalid live telemetry, stop in flight, errors, and a fresh mount do not s
   assert.deepEqual(indicator({ ...connected, mode: 'wifi' }), ['#ff9b94', '●Connection error']);
   assert.deepEqual(indicator(connected, true), ['#ffca73', '●Stopping server…']);
   assert.deepEqual(indicator({ ...status(), status: 'error' }), ['#ff9b94', '●Connection error']);
-  const { Content, ClientIndicator: FirstRow, Diagnostics: Details } = loadFrontend(undefined, {
+  const { Content, ClientIndicator: FirstRow } = loadFrontend(undefined, {
     useState: initial => [initial, assert.fail], useRef: initial => ({ current: initial }), useEffect: () => {},
   });
   const rows = Content().props.children;
   assert.equal(rows[0].type, FirstRow);
   assert.equal(rows[0].props.status, null);
-  assert.equal(rows.find(child => child?.type === Details).props.expanded, false);
+  assert.doesNotMatch(text(rows), /Diagnostics/);
 });
 
-test('technical Diagnostics stay out of the collapsed tree behind a Decky button', () => {
-  let expanded = false;
-  const toggle = () => { expanded = !expanded; };
-  const render = () => Diagnostics({ status: status('web', 1), busy: false, error: 'Address RPC failed', expanded, toggle });
-  const [button] = nodes(render(), 'button');
-  assert.equal(button['aria-expanded'], false);
-  assert.equal(text(render()), 'Show Diagnostics');
-  button.onClick();
-  assert.equal(nodes(render(), 'button')[0]['aria-expanded'], true);
-  assert.match(text(render()), /Hide Diagnostics.*Server process: Running \(Phone browser\).*Client telemetry: connected.*Address RPC failed/);
+test('both methods omit Diagnostics in stopped, running, busy and error states while keeping the top indicator', () => {
+  for (const mode of ['wifi', 'web']) {
+    for (const [server, busy] of [[status(), false], [status(mode, 1), false],
+      [status(mode, 1), true], [{ ...status(), status: 'error' }, false]]) {
+      const { Content, ClientIndicator: FirstRow } = loadFrontend(undefined, {
+        useState: initial => [initial && typeof initial === 'object' && 'history' in initial
+          ? { ...initial, status: server, busy, dependency: ready }
+          : initial === null ? mode : initial, assert.fail],
+        useRef: initial => ({ current: initial }), useEffect: () => {},
+      });
+      const tree = Content();
+      assert.equal(tree.props.children[0].type, FirstRow);
+      assert.equal(tree.props.children[0].props.status, server);
+      assert.equal(tree.props.children[0].props.busy, busy);
+      assert.doesNotMatch(text(tree), /Diagnostics|Server process:|Client telemetry:/);
+      assert.ok(nodes(tree, 'button').every(button => !/Diagnostics/.test(text(button.children))));
+    }
+  }
 });
 
 test('both modes start after selection alone; setup and optional history still gate only their own actions', async t => {
   const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
   Object.defineProperty(globalThis, 'window', { configurable: true, value: { setInterval: () => 1, clearInterval: () => {} } });
   t.after(() => previousWindow ? Object.defineProperty(globalThis, 'window', previousWindow) : delete globalThis.window);
-  for (const [mode, label, startLabel] of [['wifi', 'MicYou app', 'Start MicYou app'], ['web', 'Phone browser', 'Start Phone browser']]) {
+  for (const [mode, label] of [['wifi', 'MicYou app'], ['web', 'Phone browser']]) {
+    const startLabel = 'Start server';
     let cursor = 0, mount = true, cleanup, running = null, setup = { ...ready, phase: 'preparing' };
     const state = [], ref = { current: null }, calls = [];
     const { Content } = loadFrontend(undefined, {
@@ -313,6 +322,7 @@ test('both modes start after selection alone; setup and optional history still g
       assert.deepEqual(toggles.map(({ label, checked }) => [label, checked]), [['Save client history for this session', false]]);
       assert.match(text(chosen), /Use only on trusted local networks\. Connections are not authenticated\./);
       assert.doesNotMatch(text(chosen), /I am on a trusted network/i);
+      assert.doesNotMatch(text(chosen), /Diagnostics|Start MicYou app|Start Phone browser/);
       const start = button(chosen, startLabel);
       assert.equal(start.disabled, false);
       start.onClick(); await tick();
@@ -407,10 +417,6 @@ test('connection guidance and QR accessibility use the public names without chan
   assert.equal(qr['aria-label'], qr.title);
   assert.equal(qr.value, 'https://192.0.2.1:8443');
   assert.match(text(browser), /This QR code is for Phone browser, not MicYou app\./);
-  for (const [mode, label] of [['wifi', 'MicYou app'], ['web', 'Phone browser']]) {
-    assert.match(text(Diagnostics({ status: status(mode, 1), busy: false, error: null, expanded: true, toggle: () => {} })),
-      new RegExp(`Server process: Running \\(${label}\\)`));
-  }
 });
 
 test('history presentation uses Phone browser while preserving stored records and custom aliases', () => {

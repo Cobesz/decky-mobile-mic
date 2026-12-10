@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.1.4 — DeckyHub Recognition
+
+- Include the repository identity in the installed package so DeckyHub can recognize
+  the plugin and check for updates.
+- Keep audio, setup, settings, and both connection methods unchanged.
+
 ## v0.1.3 — Simpler Server Controls
 
 - Use **Start server** for both MicYou app and Phone browser.

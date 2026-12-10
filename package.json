@@ -1,6 +1,7 @@
 {
   "name": "decky-mobile-mic",
-  "version": "0.1.3",
+  "version": "0.1.4",
+  "repository": "https://github.com/Cobesz/decky-mobile-mic",
   "private": true,
   "license": "MIT",
   "type": "module",

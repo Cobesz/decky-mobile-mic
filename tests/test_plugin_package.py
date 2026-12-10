@@ -76,6 +76,16 @@ class PluginPackageTest(unittest.TestCase):
             package.write_plugin(self.zip, self.files, self.meta)
         self.assertEqual(repeat.read_bytes(), self.zip.read_bytes())
 
+    def test_deckyhub_repository_identity_survives_packaging(self):
+        expected = 'https://github.com/Cobesz/decky-mobile-mic'
+        self.assertIn('package.json', package.WRAPPER)
+        self.files['package.json'] = (ROOT / 'package.json').read_bytes()
+        package.write_plugin(self.zip, self.files, self.meta)
+        files, _ = self.archive_files(self.zip)
+        metadata = json.loads(files['package.json'])
+        self.assertEqual(metadata.get('repository'), expected)
+        self.assertEqual(metadata['version'], json.loads((ROOT / 'package.json').read_text())['version'])
+
     def test_disallow_native_paths_and_unsafe_members(self):
         for name, payload in (('bin/micyou-cli', b'\x7fELF'),
                               ('vendor/decky-api/payload', b'\x7fELF'),

@@ -7,7 +7,10 @@ import unittest
 from unittest.mock import patch
 from pathlib import Path
 
-from plugin.main import Plugin, ServerSupervisor, _session_members, pipewire_child_environment
+from plugin.main import (
+    Plugin, ServerSupervisor, _parse_pw_cli_objects, _private_audio_route_state,
+    _session_members, pipewire_child_environment,
+)
 
 
 class PipeWireEnvironmentTests(unittest.TestCase):
@@ -70,6 +73,58 @@ class SessionReapScopeTests(unittest.TestCase):
                 f"100 (new) {' '.join(['S', '1', '1', '100', *(['0'] * 15), '900'])}\n", encoding="utf-8")
             self.assertEqual(_session_members(100, 500, proc_root), [])
 
+
+class PipeWireAudioRouteTests(unittest.TestCase):
+    NODES = '''\
+id 40, type PipeWire:Interface:Node/3
+    node.name = "MicYouVirtualSink"
+    media.class = "Audio/Sink"
+id 41, type PipeWire:Interface:Node/3
+    node.name = "MicYouVirtualMic"
+    media.class = "Audio/Source"
+id 42, type PipeWire:Interface:Node/3
+    node.name = "input./usr/bin/pw-loopback-90"
+    node.description = "/usr/bin/pw-loopback-90"
+    media.class = "Stream/Input/Audio"
+id 43, type PipeWire:Interface:Node/3
+    node.name = "alsa_playback.micyou-cli"
+    application.name = "PipeWire ALSA [micyou-cli]"
+    application.process.id = "123"
+    media.class = "Stream/Output/Audio"
+id 50, type PipeWire:Interface:Node/3
+    node.name = "LabSpeakers"
+    media.class = "Audio/Sink"
+'''
+    LINKS = '''\
+id 60, type PipeWire:Interface:Link/3
+    link.output.node = "40"
+    link.input.node = "42"
+id 61, type PipeWire:Interface:Link/3
+    link.output.node = "43"
+    link.input.node = "40"
+'''
+
+    def test_pipewire_cli_blocks_are_parsed(self):
+        nodes = _parse_pw_cli_objects(self.NODES, "Node")
+        self.assertEqual(nodes[43]["application.process.id"], "123")
+        self.assertEqual(nodes[40]["media.class"], "Audio/Sink")
+        self.assertEqual(_parse_pw_cli_objects(self.LINKS, "Link")[61]["link.input.node"], "40")
+
+    def test_only_a_complete_private_mic_route_is_accepted(self):
+        self.assertEqual(_private_audio_route_state(123, self.NODES, self.LINKS), "ready")
+        external = self.LINKS + '''id 62, type PipeWire:Interface:Link/3
+    link.output.node = "43"
+    link.input.node = "50"
+'''
+        self.assertEqual(_private_audio_route_state(123, self.NODES, external), "unsafe")
+        missing_source = self.NODES.replace('id 41, type PipeWire:Interface:Node/3\n'
+                                             '    node.name = "MicYouVirtualMic"\n'
+                                             '    media.class = "Audio/Source"\n', '')
+        self.assertEqual(_private_audio_route_state(123, missing_source, self.LINKS), "pending")
+        wrong_process = self.NODES.replace('application.process.id = "123"',
+                                           'application.process.id = "456"')
+        self.assertEqual(_private_audio_route_state(123, wrong_process, self.LINKS), "pending")
+
 class SupervisorTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -81,6 +136,24 @@ class SupervisorTests(unittest.IsolatedAsyncioTestCase):
         script.write_text("#!/usr/bin/env python3\nimport signal,sys,time\nopen(sys.argv[-1] if False else %r,'a').write(' '.join(sys.argv[1:])+'\\n')\nsignal.signal(signal.SIGINT, lambda *_: sys.exit(0))\nwhile True: time.sleep(.1)\n" % str(self.log))
         script.chmod(0o755)
         self.s = ServerSupervisor(self.root)
+
+    def use_private_dependency(self):
+        runtime = self.root / "private-runtime"
+        runtime.mkdir(exist_ok=True)
+        info = runtime.stat()
+
+        async def verified_root():
+            return self.root
+
+        self.s.dependency = type("TestDependency", (), {
+            "runtime_dir": runtime,
+            "runtime_identity": (info.st_dev, info.st_ino),
+            "closed": False,
+            "require_private_audio_route": True,
+            "verified_root": staticmethod(verified_root),
+        })()
+        self.s._require_private_audio_route = True
+        return runtime
 
     async def asyncTearDown(self):
         await self.s.stop_server()
@@ -228,6 +301,49 @@ class SupervisorTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(RuntimeError, "package bin/micyou-cli"):
             await self.s.start_server("wifi")
         self.assertEqual((await self.s.get_status())["status"], "error")
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux guardian integration")
+    async def test_fail_closed_alsa_guard_is_child_scoped_and_removed_on_stop(self):
+        runtime = self.use_private_dependency()
+        self.s.executable.write_text(
+            "#!/usr/bin/env python3\nimport os,signal,sys,time\n"
+            "open(%r,'w').write(os.environ.get('ALSA_CONFIG_PATH',''))\n"
+            "print('Server started on port 8554',flush=True)\n"
+            "signal.signal(signal.SIGINT,lambda *_:sys.exit(0))\n"
+            "while True: time.sleep(.1)\n" % str(self.root / "alsa-config-path")
+        )
+        self.s.executable.chmod(0o755)
+        with patch.object(self.s, "_pw_audio_route_snapshot", return_value="ready"):
+            await self.s.start_server("wifi")
+        config_path = Path((self.root / "alsa-config-path").read_text())
+        self.assertTrue(config_path.is_file())
+        self.assertTrue(config_path.is_relative_to(runtime))
+        self.assertEqual(config_path.stat().st_mode & 0o777, 0o600)
+        self.assertIn("pcm.!default { type null }", config_path.read_text())
+        self.assertIn("pcm.pipewire { type null }", config_path.read_text())
+        self.assertIsNone(os.environ.get("ALSA_CONFIG_PATH"))
+        await self.s.stop_server()
+        self.assertFalse(config_path.exists())
+        self.assertEqual({p.name for p in runtime.iterdir()}, {".micyou-server.lock"})
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux guardian integration")
+    async def test_unsafe_pipewire_route_stops_cli_before_start_returns(self):
+        runtime = self.use_private_dependency()
+        self.s.executable.write_text(
+            "#!/usr/bin/env python3\nimport signal,sys,time\n"
+            "print('Server started on port 8554',flush=True)\n"
+            "signal.signal(signal.SIGINT,lambda *_:sys.exit(0))\n"
+            "while True: time.sleep(.1)\n"
+        )
+        self.s.executable.chmod(0o755)
+        with patch.object(self.s, "_pw_audio_route_snapshot", return_value="unsafe"):
+            with self.assertRaisesRegex(RuntimeError, "stopped to prevent audio"):
+                await self.s.start_server("wifi")
+        status = await self.s.get_status()
+        self.assertEqual(status["status"], "error")
+        self.assertIn("stopped to prevent audio", status["error"])
+        self.assertIsNone(self.s.process)
+        self.assertEqual({p.name for p in runtime.iterdir()}, {".micyou-server.lock"})
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux guardian integration")
     async def test_connection_details_require_a_live_started_child(self):

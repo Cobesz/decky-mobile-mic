@@ -11,14 +11,21 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
 
 if __package__:
-    from .dependency import DependencyError, DependencyManager, native_loader_environment, pipewire_child_environment
+    from .dependency import (
+        DependencyError, DependencyManager, DependencyManager as _VerifiedDependencyManager,
+        native_loader_environment, pipewire_child_environment,
+    )
 else:
-    from _micyou_decky_dependency import DependencyError, DependencyManager, native_loader_environment, pipewire_child_environment
+    from _micyou_decky_dependency import (
+        DependencyError, DependencyManager, DependencyManager as _VerifiedDependencyManager,
+        native_loader_environment, pipewire_child_environment,
+    )
 
 
 _LOG = logging.getLogger(__name__)
@@ -26,6 +33,83 @@ _LOCK_PATH = Path(__file__).resolve().parents[1] / "upstream" / "artifact-lock.j
 _DEPENDENCY_DIR = "micyou-dependency"
 _WEB_FAKE_IP_RANGE = ipaddress.IPv4Network("198.18.0.0/15")
 _NETWORK_READ_ERRORS = (OSError, ValueError, TypeError, IndexError, KeyError, AttributeError, subprocess.SubprocessError)
+_PW_CLI_OBJECT = re.compile(r"(?m)^\s*id ([0-9]+), type PipeWire:Interface:(Node|Link)/[0-9]+\s*$")
+_PW_CLI_PROPERTY = re.compile(r'^\s*([A-Za-z0-9_.-]+)\s*=\s*(?:"([^"]*)"|([^\s]+))\s*$')
+_FAIL_CLOSED_ALSA_CONFIG = """# Decky Mobile Mic fail-closed playback guard.
+# MicYou replaces ALSA_CONFIG_PATH with its private virtual-sink route only
+# after PipeWire setup succeeds. Until then, never send microphone samples to
+# a physical/default output.
+pcm.!default { type null }
+pcm.pipewire { type null }
+pcm.pulse { type null }
+ctl.!default { type null }
+"""
+
+
+def _parse_pw_cli_objects(text, interface):
+    matches = list(_PW_CLI_OBJECT.finditer(text))
+    objects = {}
+    for index, match in enumerate(matches):
+        if match.group(2) != interface:
+            continue
+        end = matches[index + 1].start() if index + 1 < len(matches) else len(text)
+        props = {}
+        for line in text[match.end():end].splitlines():
+            prop = _PW_CLI_PROPERTY.match(line)
+            if prop:
+                props[prop.group(1)] = prop.group(2) if prop.group(2) is not None else prop.group(3)
+        objects[int(match.group(1))] = props
+    return objects
+
+
+def _private_audio_route_state(cli_pid, nodes_text, links_text):
+    """Return pending/ready/unsafe from a read-only pw-cli Node/Link snapshot."""
+    nodes = _parse_pw_cli_objects(nodes_text, "Node")
+    links = _parse_pw_cli_objects(links_text, "Link")
+    sinks = {node_id for node_id, props in nodes.items()
+             if props.get("node.name") == "MicYouVirtualSink"
+             and props.get("media.class") == "Audio/Sink"}
+    sources = {node_id for node_id, props in nodes.items()
+               if props.get("node.name") == "MicYouVirtualMic"
+               and props.get("media.class") == "Audio/Source"}
+    outputs = {node_id for node_id, props in nodes.items()
+               if props.get("media.class") == "Stream/Output/Audio"
+               and props.get("node.name") == "alsa_playback.micyou-cli"
+               and props.get("application.name") == "PipeWire ALSA [micyou-cli]"
+               and (props.get("application.process.id") in (None, str(cli_pid)))}
+    if not outputs:
+        return "pending"
+
+    destinations = set()
+    routed_outputs = set()
+    unexpected_output_route = False
+    capture_links = set()
+    for props in links.values():
+        try:
+            output_node = int(props["link.output.node"])
+            input_node = int(props["link.input.node"])
+        except (KeyError, ValueError):
+            continue
+        if output_node in outputs:
+            routed_outputs.add(output_node)
+            destination = nodes.get(input_node, {})
+            if destination.get("media.class") != "Audio/Sink":
+                unexpected_output_route = True
+            else:
+                destinations.add(destination.get("node.name"))
+        if output_node in sinks:
+            destination = nodes.get(input_node, {})
+            if (destination.get("media.class") == "Stream/Input/Audio"
+                    and destination.get("node.name", "").startswith("input.")
+                    and "pw-loopback" in destination.get("node.description", "")):
+                capture_links.add(input_node)
+
+    if unexpected_output_route or destinations - {"MicYouVirtualSink"}:
+        return "unsafe"
+    if (not sinks or not sources or destinations != {"MicYouVirtualSink"}
+            or routed_outputs != outputs or not capture_links):
+        return "pending"
+    return "ready"
 
 
 class DependencyLifecycle:
@@ -37,6 +121,7 @@ class DependencyLifecycle:
         self.retryable = False
         self.closed = False
         self.manager = None
+        self.require_private_audio_route = False
         self.runtime_dir = None
         self.runtime_identity = None
         self.task = None
@@ -60,6 +145,7 @@ class DependencyLifecycle:
             self.runtime_dir = runtime
             self.runtime_identity = info.st_dev, info.st_ino
             self.manager = DependencyManager(self.runtime_dir / _DEPENDENCY_DIR, _LOCK_PATH)
+            self.require_private_audio_route = isinstance(self.manager, _VerifiedDependencyManager)
         except DependencyError as exc:
             self._fail(str(exc))
         except (OSError, RuntimeError):
@@ -446,6 +532,10 @@ class ServerSupervisor:
         self._output_transport = None
         self._guardian_task = None
         self._started_listener = None
+        self._audio_guard_dir = None
+        self._require_private_audio_route = bool(
+            dependency is not None and getattr(dependency, "require_private_audio_route", False)
+        )
         self._lock = asyncio.Lock()
         self.dependency = dependency
 
@@ -729,6 +819,85 @@ class ServerSupervisor:
             task.add_done_callback(close_unused_spawn)
             raise
 
+    @staticmethod
+    def _pw_audio_route_snapshot(cli_pid, env):
+        pw_cli = shutil.which("pw-cli", path=env.get("PATH", os.defpath))
+        if not pw_cli:
+            raise RuntimeError(
+                "PipeWire's pw-cli tool is unavailable; the server was stopped to prevent audio from playing through your speakers."
+            )
+        snapshots = {}
+        for interface in ("Node", "Link"):
+            try:
+                result = subprocess.run(
+                    [pw_cli, "ls", interface], env={**env, "LC_ALL": "C"},
+                    stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                    timeout=2, check=False,
+                )
+            except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+                raise RuntimeError(
+                    "Could not verify MicYou's PipeWire audio route; the server was stopped to prevent audio from playing through your speakers."
+                ) from exc
+            if result.returncode:
+                raise RuntimeError(
+                    "Could not verify MicYou's PipeWire audio route; the server was stopped to prevent audio from playing through your speakers."
+                )
+            snapshots[interface] = result.stdout
+        return _private_audio_route_state(cli_pid, snapshots["Node"], snapshots["Link"])
+
+    async def _verify_private_audio_route(self, cli_pid, env):
+        """Keep the server hidden until its only playback route is the private mic sink."""
+        deadline = asyncio.get_running_loop().time() + 5.0
+        consecutive_ready = 0
+        while asyncio.get_running_loop().time() < deadline:
+            state = await asyncio.to_thread(self._pw_audio_route_snapshot, cli_pid, env)
+            if state == "unsafe":
+                raise RuntimeError(
+                    "MicYou's audio is not routed to its private virtual microphone. "
+                    "The server was stopped to prevent audio from playing through your speakers."
+                )
+            if state == "ready":
+                consecutive_ready += 1
+                if consecutive_ready >= 2:
+                    return
+            else:
+                consecutive_ready = 0
+            await asyncio.sleep(0.1)
+        raise RuntimeError(
+            "MicYou could not verify its private PipeWire microphone route. "
+            "The server was stopped to prevent audio from playing through your speakers."
+        )
+
+    def _prepare_fail_closed_audio_environment(self, env):
+        if not self._require_private_audio_route:
+            return env
+        runtime = self.dependency.runtime_dir
+        try:
+            self._audio_guard_dir = tempfile.TemporaryDirectory(
+                prefix=".audio-route-guard-", dir=runtime
+            )
+            config = Path(self._audio_guard_dir.name) / "alsa-fail-closed.conf"
+            config.write_text(_FAIL_CLOSED_ALSA_CONFIG, encoding="ascii")
+            config.chmod(0o600)
+        except OSError as exc:
+            self._cleanup_audio_guard()
+            raise RuntimeError(
+                "Could not prepare the private audio safety guard. The server was not started."
+            ) from exc
+        # This environment belongs only to the supervised MicYou process.
+        # The pinned MicYou runtime replaces it with its virtual-sink config
+        # after PipeWire setup succeeds. If setup is skipped or fails, ALSA's
+        # default and PipeWire aliases resolve to silence instead of speakers.
+        return {**env, "ALSA_CONFIG_PATH": str(config)}
+
+    def _cleanup_audio_guard(self):
+        guard, self._audio_guard_dir = self._audio_guard_dir, None
+        if guard is not None:
+            try:
+                guard.cleanup()
+            except OSError:
+                _LOG.warning("Could not remove the private audio safety guard directory")
+
     async def start_server(self, mode, remember_clients=False):
         if mode not in self.MODES:
             raise ValueError("mode must be 'wifi' or 'web'")
@@ -757,6 +926,7 @@ class ServerSupervisor:
                 if sys.platform.startswith("linux"):
                     env = native_loader_environment(env)
                     env = pipewire_child_environment(env, os.getuid())
+                    env = self._prepare_fail_closed_audio_environment(env)
                 output_read, output_write = os.pipe()
                 env["DECKY_MICYOU_STDOUT_FD"] = str(output_write)
                 env["DECKY_MICYOU_DRAIN_FD"] = str(output_read)
@@ -805,6 +975,8 @@ class ServerSupervisor:
                 await asyncio.sleep(0.05)
                 if self.process.returncode is not None:
                     raise RuntimeError(f"MicYou CLI exited during startup (code {self.process.returncode})")
+                if self._require_private_audio_route and sys.platform.startswith("linux"):
+                    await self._verify_private_audio_route(self._cli_pid, env)
                 self._guardian_task = asyncio.create_task(self._monitor_guardian(self.process))
                 return await self.get_status()
             except (Exception, asyncio.CancelledError) as exc:
@@ -933,6 +1105,7 @@ class ServerSupervisor:
         self._output_reader = None
         if transport is not None:
             transport.close()
+        self._cleanup_audio_guard()
 
     async def _monitor_guardian(self, proc):
         code = await proc.wait()
@@ -963,6 +1136,7 @@ class ServerSupervisor:
             self._output_reader = None
             if transport is not None:
                 transport.close()
+            self._cleanup_audio_guard()
 
     async def stop_server(self):
         async with self._lock:

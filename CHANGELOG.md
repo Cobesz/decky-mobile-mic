@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.1.5 — Fail-Closed Audio Routing
+
+- Route MicYou playback only to its private PipeWire virtual microphone.
+- Keep audio silent and stop the server if the private route cannot be verified,
+  instead of falling back to speakers.
+- Preserve the host's saved audio configuration and settings.
+
 ## v0.1.4 — DeckyHub Recognition
 
 - Include the repository identity in the installed package so DeckyHub can recognize

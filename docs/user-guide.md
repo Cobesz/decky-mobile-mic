@@ -121,6 +121,7 @@ private reporting rather than posting details in an issue.
 | No browser QR or IPv4 address | Use an active wired or wireless connection. IPv6-only, container, VPN, and other virtual interfaces are not selected for the QR. |
 | Phone cannot connect | Match the connection method and local network. Try app discovery. Do not open internet-facing ports to work around this. |
 | Connected, but no sound | Check phone microphone permission, receiving-app input, and that app’s input test. Connected only confirms a client. |
+| Server stops with an audio-route error | The server could not verify its private PipeWire microphone route, so it stopped rather than playing microphone audio through the speakers. Check that the PipeWire user session is available, then retry. Do not select a general playback device as the microphone output. |
 | Default microphone stays changed after a crash | Stop the server, then restore the original input in the system/app sound settings. |
 | Server error after guardian failure | Wait for cleanup, then try the Start action. If cleanup is reported incomplete, reload Decky before retrying. |
 

@@ -67,6 +67,12 @@ class DependencyLifecycleTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.sleep(.005)
         await asyncio.wait_for(seek(), timeout=2)
 
+    async def test_real_verified_dependency_manager_enables_audio_route_guard(self):
+        with patch.object(backend, "DependencyManager", backend._VerifiedDependencyManager):
+            dependency = backend.DependencyLifecycle()
+        self.assertIsInstance(dependency.manager, backend._VerifiedDependencyManager)
+        self.assertTrue(dependency.require_private_audio_route)
+
     async def test_background_progress_gates_start_without_launching_any_binary(self):
         loop_thread = threading.get_ident()
         worker_threads = []
@@ -155,7 +161,8 @@ class DependencyLifecycleTests(unittest.IsolatedAsyncioTestCase):
         await self.ready()
         child = self.guardian_fixture()
         self.spawn.return_value = child
-        with patch.object(backend.sys, "platform", "linux"):
+        with patch.object(backend.sys, "platform", "linux"), \
+                patch.object(self.plugin.supervisor, "_pw_audio_route_snapshot", return_value="ready"):
             self.assertEqual((await self.plugin.start_server("web"))["status"], "running")
         args = self.spawn.await_args.args
         self.assertEqual(args[:4], ("/usr/bin/python3", "-I", "-S", "-B"))
@@ -183,7 +190,10 @@ class DependencyLifecycleTests(unittest.IsolatedAsyncioTestCase):
         for frozen, original, expected in ((True, None, None), (True, "/system/lib", "/system/lib"), (False, None, "/decky/_internal")):
             with self.subTest(frozen=frozen, original=original):
                 self.spawn.return_value = self.guardian_fixture()
-                with patch.object(backend.sys, "platform", "linux"), patch.object(backend.sys, "frozen", frozen, create=True), patch.dict(os.environ):
+                with patch.object(backend.sys, "platform", "linux"), \
+                        patch.object(backend.sys, "frozen", frozen, create=True), \
+                        patch.object(self.plugin.supervisor, "_pw_audio_route_snapshot", return_value="ready"), \
+                        patch.dict(os.environ):
                     os.environ.update(LD_LIBRARY_PATH="/decky/_internal", PIPEWIRE_REMOTE="test-pipewire")
                     os.environ.pop("LD_LIBRARY_PATH_ORIG", None)
                     if original is not None:

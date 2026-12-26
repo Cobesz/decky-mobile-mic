@@ -2,26 +2,26 @@
   "schemaVersion": 1,
   "upstream": {
     "repository": "https://github.com/MicYou-Dev/MicYou",
-    "tag": "v2.2.3",
-    "commit": "4bd5d9f31baf4eba2c66fcfc8036304069dcf1de",
-    "releaseApi": "https://api.github.com/repos/MicYou-Dev/MicYou/releases/tags/v2.2.3"
+    "tag": "v2.3.0",
+    "commit": "d5269dc3c6bee8349e147cebfb38c9a74c882f9f",
+    "releaseApi": "https://api.github.com/repos/MicYou-Dev/MicYou/releases/tags/v2.3.0"
   },
   "artifact": {
-    "url": "https://github.com/MicYou-Dev/MicYou/releases/download/v2.2.3/MicYou-Linux-2.2.3.deb",
-    "bytes": 51859952,
-    "sha256": "fc24a968261f4e5ee980830473b5b68db2782b8c80a146515145b7e3dfeefc6d",
+    "url": "https://github.com/MicYou-Dev/MicYou/releases/download/v2.3.0/MicYou-Linux-2.3.0.deb",
+    "bytes": 51494956,
+    "sha256": "6138690972ec41987b08a03438334a50cfb3427cbec8881d8008c3b77822abfe",
     "verification": "downloaded bytes matched release API digest; not an independent signature"
   },
   "appImageArtifact": {
-    "url": "https://github.com/MicYou-Dev/MicYou/releases/download/v2.2.3/MicYou-Linux-2.2.3.AppImage",
-    "bytes": 131820024,
-    "sha256": "1a692f88ae21bed01cf8ddb2ce482c81cff921c17c2ca6125323a762538cd3f9",
+    "url": "https://github.com/MicYou-Dev/MicYou/releases/download/v2.3.0/MicYou-Linux-2.3.0.AppImage",
+    "bytes": 126376440,
+    "sha256": "cbe42e1f79a1a8920d275a37dd4223c7465cff22be72217770e119252ecb5e3f",
     "verification": "downloaded AppImage matched GitHub release API digest; not an independent signature"
   },
   "appImageExtractedFiles": {
     "usr/bin/micyou-cli": {
-      "bytes": 35904089,
-      "sha256": "09be9e54d6c0247e84df40c6a7ae98d4477f94349773881846b4204a156f6b3f"
+      "bytes": 35670545,
+      "sha256": "53bbb748556f575c570cb00ac555d130b26a2d28001ca3844d50a1ff2305b7a6"
     },
     "usr/lib/micyou/resources/LICENSE-PureVox.txt": {
       "bytes": 1063,
@@ -32,8 +32,8 @@
       "sha256": "c41ed2d1fe4ff8660f2b7250343f078316aad743a4871ce205482236ca5f8df6"
     },
     "usr/lib/micyou/resources/LICENSE-SteamAudio.txt": {
-      "bytes": 1288,
-      "sha256": "f0365a07c561ad1ff5625d341cd62ff84c94b2ffe49861dfa568ff18f66ba37c"
+      "bytes": 12443,
+      "sha256": "f75ddc48bd321e21fd1e2422cae292122b97b44f18a0259aa67f241e8fdbbdff"
     },
     "usr/lib/micyou/resources/alsa/micyou-pipewire.conf": {
       "bytes": 215,
@@ -42,8 +42,8 @@
   },
   "extractedFiles": {
     "usr/bin/micyou-cli": {
-      "bytes": 35888328,
-      "sha256": "0bbf5215e2cab1bd9c52d2e94f570375e9ad3c292194efc36192219a210bcc82"
+      "bytes": 35651984,
+      "sha256": "c0d1bb6b6da03fa2a8a55fba5b6affbd35692c184822d496bdf819e8300c4b72"
     },
     "usr/lib/micyou/resources/LICENSE-PureVox.txt": {
       "bytes": 1063,
@@ -54,8 +54,8 @@
       "sha256": "c41ed2d1fe4ff8660f2b7250343f078316aad743a4871ce205482236ca5f8df6"
     },
     "usr/lib/micyou/resources/LICENSE-SteamAudio.txt": {
-      "bytes": 1288,
-      "sha256": "f0365a07c561ad1ff5625d341cd62ff84c94b2ffe49861dfa568ff18f66ba37c"
+      "bytes": 12443,
+      "sha256": "f75ddc48bd321e21fd1e2422cae292122b97b44f18a0259aa67f241e8fdbbdff"
     },
     "usr/lib/micyou/resources/alsa/micyou-pipewire.conf": {
       "bytes": 215,
@@ -70,7 +70,7 @@
   ],
   "debCompatibility": {
     "architecture": "x86_64-unknown-linux-gnu",
-    "observedRequiredGlibcVersion": "2.43",
+    "observedRequiredGlibcVersion": "2.35",
     "observedNeeded": [
       "libasound.so.2",
       "libgcc_s.so.1",
@@ -82,7 +82,7 @@
   },
   "appImageCompatibility": {
     "architecture": "x86_64-unknown-linux-gnu",
-    "highestObservedGlibcSymbol": "GLIBC_2.43",
+    "highestObservedGlibcSymbol": "GLIBC_2.35",
     "observedNeeded": [
       "libasound.so.2",
       "libgcc_s.so.1",
@@ -91,6 +91,6 @@
       "ld-linux-x86-64.so.2"
     ],
     "runpath": "$ORIGIN/../lib",
-    "status": "Extracted CLI served HTTPS page in isolated Ubuntu 26.10/glibc 2.44 container; user reports official AppImage works on SteamOS, but Decky child not yet physically verified"
+    "status": "Verified at extraction and ELF inspection; CLI reported version 2.3.0 in isolated Linux/glibc 2.44. The Decky preflight floor is separate."
   }
 }

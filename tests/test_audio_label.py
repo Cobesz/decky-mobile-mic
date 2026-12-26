@@ -179,7 +179,7 @@ class AudioLabelPipeWire(unittest.TestCase):
         dep = OfflineDependency(runtime, ROOT / "upstream/artifact-lock.json")
         with patch.dict(os.environ, self.env, clear=True):
             cli = dep.ensure(lambda _: None, threading.Event()) / "bin/micyou-cli"
-        self.assertEqual(self.query(cli, "--version").strip(), "micyou-cli 2.2.3")
+        self.assertEqual(self.query(cli, "--version").strip(), "micyou-cli 2.3.0")
         original = "isolated-original-default"
         self.start(["pw-loopback", CAPTURE, SOURCE.replace('"node.name": "MicYouVirtualMic"',
                                                           f'"node.name": "{original}"')])

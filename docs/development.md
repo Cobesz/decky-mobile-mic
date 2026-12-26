@@ -61,7 +61,7 @@ They are deliberately different. Preserve settings and runtime ownership checks.
 ## Official runtime and preflight
 
 The ZIP ships wrapper sources, compiled frontend, library sources and notices,
-not the MicYou executable or AppImage. Setup downloads the official MicYou v2.2.3
+not the MicYou executable or AppImage. Setup downloads the official MicYou v2.3.0
 AppImage over HTTPS from the official release endpoint, with redirects restricted
 to approved GitHub asset hosts. It verifies the full size and SHA-256, executes
 the verified AppImage inode for extraction in a time/resource-limited non-root

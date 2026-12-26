@@ -1,10 +1,11 @@
-This update prevents microphone audio from being played through your Steam Machine speakers when MicYou cannot establish its private virtual microphone route. If the route cannot be created or verified, the server stops and reports an error instead of using a system playback device.
+Phone browser now uses your browser’s language on the first visit if MicYou supports it, with English as the fallback.
 
 ## What's changed
 
-- Keep the MicYou app and Phone browser audio output on the private PipeWire microphone route.
-- Fail closed on missing, stale, or unsafe output routes; no system default device or user audio settings are changed.
-- Verify the PipeWire links to the virtual microphone before reporting the server ready.
+- Update the verified runtime to MicYou v2.3.0, which includes [MicYou PR #413](https://github.com/MicYou-Dev/MicYou/pull/413).
+- A language selected in the phone page is remembered. Add `?lang=en` or `?lang=zh` to a link to override the language for that URL without changing the saved choice.
+
+The language change applies to Phone browser, not the native MicYou app.
 
 ## Install or update
 

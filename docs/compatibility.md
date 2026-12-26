@@ -1,6 +1,6 @@
 # System requirements
 
-Decky Mobile Mic uses the official **MicYou v2.2.3** Linux runtime, pinned in
+Decky Mobile Mic uses the official **MicYou v2.3.0** Linux runtime, pinned in
 [the runtime lock](../upstream/artifact-lock.json). The host must provide:
 
 - Linux **x86-64**, glibc **2.43 or newer**, and `/lib64/ld-linux-x86-64.so.2`.
@@ -15,6 +15,7 @@ Decky Mobile Mic uses the official **MicYou v2.2.3** Linux runtime, pinned in
 - A trusted local network shared with the phone; the displayed browser QR address
   requires an eligible local IPv4 connection.
 
+Decky Mobile Mic retains its existing glibc preflight requirement for this release.
 The AppImage does not remove its CLI’s system-library requirements. The installed
 libraries and user audio session matter, not just the distribution name. Meeting
 these requirements is not a blanket support claim for every SteamOS, Bazzite, or

@@ -27,7 +27,7 @@ WRAPPER = ('main.py', 'plugin/main.py', 'plugin.json', 'package.json',
            'dist/index.js', 'dist/index.js.map', 'THIRD_PARTY_NOTICES.md', 'KIT-SOURCE.json',
            'docs/development.md', 'docs/user-guide.md')
 NOTICES = ('decky-api-LGPL-2.1.txt', 'decky-template-BSD-3-Clause.txt', 'font-awesome-5.txt',
-           'nayuki-qrcodegen-MIT.txt', 'qrcode-react-ISC.txt', 'react-icons-MIT.txt', 'micyou-v2.2.3.txt')
+           'nayuki-qrcodegen-MIT.txt', 'qrcode-react-ISC.txt', 'react-icons-MIT.txt', 'micyou-v2.3.0.txt')
 
 
 def require(condition, message):
@@ -113,7 +113,7 @@ def assemble(root, image, output):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--appimage', required=True, type=Path, help='local official MicYou v2.2.3 AppImage')
+    parser.add_argument('--appimage', required=True, type=Path, help='local official MicYou v2.3.0 AppImage')
     parser.add_argument('--output', required=True, type=Path, help='new personal Decky installation ZIP')
     args = parser.parse_args()
     try:

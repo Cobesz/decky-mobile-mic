@@ -95,12 +95,12 @@ def build(root, decky_source, micyou_source, output, preview):
     subprocess.run(['pnpm', 'exec', 'tsc', '--noEmit'], cwd=root, check=True)
     subprocess.run(['pnpm', 'build'], cwd=root, check=True)
     check_frontend(root, tree)
-    notices = tuple(f'licenses/{filename}' for filename in assembly.NOTICES if filename != 'micyou-v2.2.3.txt')
+    notices = tuple(f'licenses/{filename}' for filename in assembly.NOTICES if filename != 'micyou-v2.3.0.txt')
     wrapper_files = (*KIT_INPUTS, *notices)
     if not preview or (root / 'LICENSE').is_file():
         wrapper_files += ('LICENSE',)
     files = {path: assembly.checked_file(root, path).read_bytes() for path in wrapper_files}
-    files['licenses/micyou-v2.2.3.txt'] = upstream_license
+    files['licenses/micyou-v2.3.0.txt'] = upstream_license
     files.update({f'vendor/decky-api/{name}': payload for name, payload in tree.items()})
     meta = {
         'private_preview': preview,

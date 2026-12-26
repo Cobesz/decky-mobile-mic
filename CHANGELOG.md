@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.1.6 — Phone Browser Language
+
+- Update the verified MicYou runtime to v2.3.0.
+- Open Phone browser in the first supported browser language on a new visit,
+  with English as the fallback. Manual language choices are remembered.
+- Support `?lang=en` and `?lang=zh` as per-link overrides without changing
+  the saved preference.
+
 ## v0.1.5 — Fail-Closed Audio Routing
 
 - Route MicYou playback only to its private PipeWire virtual microphone.

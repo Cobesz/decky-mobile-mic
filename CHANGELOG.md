@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.1.7 — Phone Browser QR Code
+
+- Keep the Phone browser QR available when the server has a verified local IPv4
+  address but route information is unavailable or malformed.
+- Open Phone browser in English from both the QR code and the displayed link.
+
 ## v0.1.6 — Phone Browser Language
 
 - Update the verified MicYou runtime to v2.3.0.

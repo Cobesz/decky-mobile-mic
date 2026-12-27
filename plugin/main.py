@@ -414,21 +414,30 @@ def _web_route_hints(names):
     # Query the main IPv4 table, not a destination; no outbound probe. Policy
     # rules, other tables, and what network the phone is on are unknown.
     inactive = {"linkdown", "dead", "unresolved"}
-    for route in _ip_json("-j", "-4", "route", "show", "table", "main"):
-        if route.get("type", "unicast") != "unicast" or inactive.intersection(route.get("flags", ())):
-            continue
-        dst = route["dst"]
-        default = dst in ("default", "0.0.0.0/0")
-        if not default and route.get("scope") != "link":
-            continue
-        metric = route.get("metric", 0)
-        if type(metric) is not int or metric < 0:
-            continue
-        network = None if default else ipaddress.IPv4Network(dst)
-        for hop in route.get("nexthops", (route,)):
-            name = hop.get("dev")
-            if name in names and not inactive.intersection(hop.get("flags", ())):
-                yield name, network, metric, route.get("prefsrc")
+    try:
+        records = _ip_json("-j", "-4", "route", "show", "table", "main")
+    except _NETWORK_READ_ERRORS:
+        # Routes only rank already verified addresses; their absence does not
+        # disqualify an active device-backed IPv4 address on the owned bind.
+        return
+    for route in records:
+        try:
+            if route.get("type", "unicast") != "unicast" or inactive.intersection(route.get("flags", ())):
+                continue
+            dst = route["dst"]
+            default = dst in ("default", "0.0.0.0/0")
+            if not default and route.get("scope") != "link":
+                continue
+            metric = route.get("metric", 0)
+            if type(metric) is not int or metric < 0:
+                continue
+            network = None if default else ipaddress.IPv4Network(dst)
+            for hop in route.get("nexthops", (route,)):
+                name = hop.get("dev")
+                if name in names and not inactive.intersection(hop.get("flags", ())):
+                    yield name, network, metric, route.get("prefsrc")
+        except (AttributeError, KeyError, TypeError, ValueError):
+            continue  # Ignore malformed ranking hints, not verified addresses.
 
 
 def _web_endpoint(tcp, port, sys_root):

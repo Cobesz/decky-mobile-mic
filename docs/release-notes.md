@@ -1,11 +1,10 @@
-Phone browser now uses your browser’s language on the first visit if MicYou supports it, with English as the fallback.
+This update fixes a case where Decky hid the Phone browser QR code even though the server had a verified local IPv4 address.
 
 ## What's changed
 
-- Update the verified runtime to MicYou v2.3.0, which includes [MicYou PR #413](https://github.com/MicYou-Dev/MicYou/pull/413).
-- A language selected in the phone page is remembered. Add `?lang=en` or `?lang=zh` to a link to override the language for that URL without changing the saved choice.
-
-The language change applies to Phone browser, not the native MicYou app.
+- Missing or malformed route information no longer hides a verified Phone browser address.
+- The QR code and displayed HTTPS address both open the phone page in English. This does not overwrite your saved language preference.
+- Select **Phone browser** and then **Start server** to show the code. **MicYou app** mode is unchanged.
 
 ## Install or update
 

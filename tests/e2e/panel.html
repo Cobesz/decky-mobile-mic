@@ -1,0 +1,34 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Decky test panel</title>
+<div id="root" style="width:220px"></div>
+<script src="/react.js"></script>
+<script src="/react-dom.js"></script>
+<script type="module">
+  // Provide only the Decky/Steam globals the shipped bundle needs. React and
+  // the bundled plugin (including its QR encoder) are not stubbed.
+  const element = (type, props, key) => React.createElement(type, { ...props, key });
+  const row = ({ children }) => React.createElement('div', null, children);
+  globalThis.SP_REACT = React;
+  globalThis.SP_JSX = { Fragment: React.Fragment, jsx: element, jsxs: element };
+  globalThis.DFL = {
+    PanelSection: row, PanelSectionRow: row,
+    ButtonItem: ({ children, disabled, onClick }) => React.createElement('button', { disabled, onClick }, children),
+    ToggleField: ({ label, checked, onChange }) => React.createElement('label', null,
+      React.createElement('input', { type:'checkbox', checked, onChange: e => onChange(e.target.checked) }), label),
+  };
+  window.__DECKY_SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED_deckyLoaderAPIInit = {
+    connect(version, name) {
+      if (version !== 2 || name !== 'Decky Mobile Mic') throw new Error('Unexpected Decky API identity');
+      return { _version: version, callable: method => async (...args) => {
+        const response = await fetch('/rpc', { method:'POST', headers:{ 'Content-Type':'application/json' },
+          body:JSON.stringify({ method, args }) });
+        if (!response.ok) throw new Error(`Decky RPC ${method} failed: ${response.status}`);
+        return response.json();
+      } };
+    },
+  };
+  const { default: plugin } = await import('/bundle.js');
+  ReactDOM.createRoot(document.getElementById('root')).render(plugin().content);
+</script>

@@ -241,6 +241,22 @@ class NetworkTests(unittest.TestCase):
         fd.unlink()
         self.assertIsNone(self.web())
 
+    def test_empty_or_failed_route_table_does_not_override_listener_scope(self):
+        self.fixture.link("a", "192.0.2.7")
+        self.fixture.link("b", "192.0.2.8")
+        self.fixture.socket("tcp", "192.0.2.8", 9443)
+
+        for problem in (None, subprocess.CalledProcessError(2, "ip route"), ValueError("Bad route JSON")):
+            with self.subTest(problem=problem):
+                def route_problem(argv, **kwargs):
+                    if argv[1:] == self.fixture.ROUTE and problem is not None:
+                        raise problem
+                    return self.fixture.ip(argv, **kwargs)
+
+                self.ip_command.side_effect = route_problem
+                self.assertEqual(self.web(), [endpoint("b", "192.0.2.8")])
+                self.assertIsNone(self.fixture.verify(123, "web", 8444))
+
     def test_wifi_keeps_tcp_udp_pairing_multiple_hosts_and_dual_stack(self):
         self.fixture.link("a", "192.0.2.7", "fd00::7", physical=False)
         self.fixture.link("b", "192.0.2.7", "198.51.100.8")

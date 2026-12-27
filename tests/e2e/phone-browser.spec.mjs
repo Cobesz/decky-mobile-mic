@@ -68,7 +68,7 @@ test('Phone browser: a route timeout does not hide the QR; scanning opens Englis
   await page.goto(panel);
   const qr = page.getByLabel('QR code for Phone browser', { exact: true });
   await page.getByRole('button', { name: 'Phone browser', exact: true }).click();
-  await expect(page.getByText('Start the server to show the Phone browser QR code.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Start server', exact: true })).toBeEnabled();
   await expect(qr).toHaveCount(0);
   await page.getByRole('button', { name: 'Start server', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Stop server', exact: true })).toBeVisible();

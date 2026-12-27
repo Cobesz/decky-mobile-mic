@@ -35,8 +35,11 @@ GitHub, replace relative documentation links with URLs at the exact release tag.
    reviewing the workflow’s tag semantics.
 2. Tag CI verifies that the tag matches `v` plus the package version and that HEAD
    matches the pushed commit. It builds from a clean committed tree, recording the
-   release tag in `SOURCE.json`.
-3. Download the CI artifact named by `$artifact_name`. It contains `$zip_name`,
+   release tag in `SOURCE.json`. The on-tag unit tests and the packaged browser
+   E2E suite must both pass. The workflow uploads artifacts only after both
+   Chromium and mobile WebKit report successful tests with no skips or retries.
+3. Download the CI artifact named by `$artifact_name` from that successful tag
+   run, not the similarly named branch-run artifact. It contains `$zip_name`,
    `SHA256SUMS`, and `CI-PROVENANCE.json`. Do not rebuild locally for distribution.
 4. Verify the ZIP’s hash and size, provenance commit/ref/tag/run ID, and every member
    against `SOURCE.json`. Check the package allowlist, native-payload exclusion,
@@ -53,8 +56,10 @@ signature, SBOM, build attestation, or protection against a compromised runner.
 
 ## Release checks
 
-Use the candidate ZIP to check ZIP installation/update, automatic setup to **Ready**,
-and both connection methods. Check QR/manual URL and browser permissions, audible
+Do not publish if the exact tag run failed, was cancelled, or did not test the ZIP
+in both browsers. Green CI does not verify a real SteamOS/Bazzite audio session.
+Use the exact candidate ZIP on the target device to check ZIP installation/update,
+automatic setup to **Ready**, and both connection methods. Check QR/manual URL and browser permissions, audible
 input in the receiving app, disconnect/reconnect, Stop, and restoration of the
 previous input. Check reload/reboot behavior and any affected settings or history.
 Keep private network details and recordings out of reports. Do not treat a connection

@@ -20,7 +20,29 @@ set `DECODE_WEB_QR=1`, `QR_TEST_ROOT` to an isolated npm prefix containing
 `react@18.3.1`, `react-dom@18.3.1`, `qrcode.react@4.2.0`, `@resvg/resvg-js`,
 and `PYTHON` to an interpreter with OpenCV and NumPy. Clear conflicting
 `PYTHONPATH` settings. It decodes a real rendered SVG using test-only addresses.
-Inspect skips when checking QR changes.
+The opt-in SVG unit test is additional coverage; the packaged QR test below
+runs by default in GitHub Actions.
+
+### Packaged browser tests
+
+CI builds the same install ZIP it makes available for review or release, then
+runs Chromium and iPhone-sized WebKit against that ZIP. The test mounts the
+shipped UI bundle in React with a minimal Decky API adapter. The shipped backend
+checks a real Linux socket; the LAN inventory and failed route lookup are fixtures.
+The test decodes the rendered QR, scans it into the exact MicYou HTML from the
+locked source, checks English with an existing Chinese preference, and verifies
+that stopping removes the code. These tests do not start a MicYou process or use
+sound hardware. They run even for branch builds and on manual workflow runs.
+
+On Linux, point the harness at a built plugin ZIP and the locked MicYou checkout:
+
+```sh
+export DECKY_TEST_ZIP=/absolute/path/to/plugin.zip
+export MICYOU_SOURCE=/absolute/path/to/MicYou
+npm ci --prefix tests/e2e --ignore-scripts
+(cd tests/e2e && npx --no-install playwright install --with-deps chromium webkit)
+npm --prefix tests/e2e test
+```
 
 For exact AppImage extraction tests, mount the official locked bytes read-only and
 set `MICYOU_APPIMAGE_FIXTURE` to that path. Isolated audio tests additionally use

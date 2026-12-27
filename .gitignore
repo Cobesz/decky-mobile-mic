@@ -33,4 +33,6 @@ __pycache__/
 /squashfs-root/
 /upstream-src/
 /audit-output/
+/tests/e2e/test-results/
+/tests/e2e/playwright-report/
 /micyou-client-history.json

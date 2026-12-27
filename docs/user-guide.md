@@ -44,7 +44,9 @@ check your preferred input if it has not been restored.
 
 ### Phone browser and permissions
 
-The QR code is an address shortcut, not a pairing secret. The plugin selects an
+The QR code is an address shortcut, not a pairing secret. It appears after the
+server starts and opens the phone page in English (`?lang=en`) without changing
+your saved language preference. The displayed HTTPS address works the same way. The plugin selects an
 eligible local IPv4 address automatically. With Ethernet and Wi-Fi on different
 networks, that address may not be on the phone’s network. Put both devices on
 the network matching the displayed address.

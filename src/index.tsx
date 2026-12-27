@@ -238,7 +238,7 @@ function ConnectionAddresses({ mode, details }: { mode: Mode; details: Details |
       <b>Phone browser</b><br /><span role="status">No verified IPv4 address is available for a QR code. Check that the Deck and phone are on the same local network with IPv4, or use MicYou app.</span>
     </div></PanelSectionRow>;
   }
-  const { url } = endpoint;
+  const url = `${endpoint.url}/?lang=en`;
   return <PanelSectionRow><div style={{ ...rowText, textAlign: "center" }}>
     <b>Phone browser</b><br />Scan with your phone’s camera, or enter the HTTPS address in its browser.
     <div style={{ margin: "8px auto", width: 176, maxWidth: "100%", lineHeight: 0 }}>
@@ -305,6 +305,8 @@ function Content() {
 
     {!running && mode !== null && status?.history_persistence_available && <PanelSectionRow><ToggleField label="Save client history for this session" description="Off by default. Keeps up to 128 most recently seen entries on this device, including connection times and app platform and IP address." checked={rememberClients} disabled={busy} onChange={setRememberClients} /></PanelSectionRow>}
     {!running && serverAction}
+    {!running && !busy && mode === "web" && dependencyReady && status?.status === "stopped" &&
+      <PanelSectionRow><div style={rowText}>Start the server to show the Phone browser QR code.</div></PanelSectionRow>}
     {!running && <PanelSectionRow><div role="note" style={{ padding: "0 12px 8px", fontSize: "12px", opacity: 0.75 }}>Use only on trusted local networks. Connections are not authenticated.</div></PanelSectionRow>}
 
     {status && !status.history_persistence_available && <PanelSectionRow><div role="alert" style={{ color: "#ffb4ab", padding: "8px 12px", overflowWrap: "anywhere" }}>{status.history_warning || "Client history storage is unavailable; history changes will not persist."}</div></PanelSectionRow>}

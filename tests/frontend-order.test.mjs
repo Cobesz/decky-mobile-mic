@@ -415,7 +415,8 @@ test('connection guidance and QR accessibility use the public names without chan
   const [qr] = nodes(browser, 'qr');
   assert.equal(qr.title, 'QR code for Phone browser');
   assert.equal(qr['aria-label'], qr.title);
-  assert.equal(qr.value, 'https://192.0.2.1:8443');
+  assert.equal(qr.value, 'https://192.0.2.1:8443/?lang=en');
+  assert.match(text(browser), /https:\/\/192\.0\.2\.1:8443\/\?lang=en/);
   assert.match(text(browser), /This QR code is for Phone browser, not MicYou app\./);
 });
 
@@ -441,13 +442,13 @@ test('one verified Web address renders automatically; address, port and stop cha
   });
   const qr = () => nodes(render(), 'qr').map(props => props.value);
   await h.refresh();
-  assert.deepEqual(qr(), [first.url]);
+  assert.deepEqual(qr(), [`${first.url}/?lang=en`]);
   assert.deepEqual(nodes(render(), 'button'), []);
 
   const changedAddress = endpoint('192.0.2.5', 9443);
   details = address('web', changedAddress);
   await h.refresh();
-  assert.deepEqual(qr(), [changedAddress.url]);
+  assert.deepEqual(qr(), [`${changedAddress.url}/?lang=en`]);
   assert.doesNotMatch(JSON.stringify(render()), /192\.0\.2\.4/);
 
   details = { mode: 'web', endpoints: [] };
@@ -456,7 +457,7 @@ test('one verified Web address renders automatically; address, port and stop cha
   assert.doesNotMatch(JSON.stringify(render()), /192\.0\.2\.5/);
   details = address('web', changedAddress);
   await h.refresh();
-  assert.deepEqual(qr(), [changedAddress.url]);
+  assert.deepEqual(qr(), [`${changedAddress.url}/?lang=en`]);
   const stop = deferred();
   const stopping = h.action(() => stop.promise);
   assert.deepEqual(qr(), []);
@@ -471,7 +472,7 @@ test('Web fails closed on absent, ambiguous, IPv6 or inconsistent data; Wi-Fi ke
   const ipv6 = endpoint('fd00::7');
   const render = (mode, details) => ConnectionAddresses({ mode, details });
   const [qr] = nodes(render('web', address('web', wifi)), 'qr');
-  assert.equal(qr.value, wifi.url);
+  assert.equal(qr.value, `${wifi.url}/?lang=en`);
   assert.equal(qr.marginSize, 4);
   assert.equal(qr.style.width, '100%');
   for (const details of [null, { mode: 'web', endpoints: [] }, address('web', wifi, ipv6), address('web', ipv6),
@@ -515,7 +516,8 @@ test('actual rendered Web SVG has a quiet zone and optically decodes to the exac
     const svgs = markup.match(/<svg\b.+?<\/svg>/gs);
     assert.equal(svgs?.length, 1);
     const [svg] = svgs;
-    assert.match(markup.slice(markup.indexOf('</svg>') + 6), new RegExp(`<div>${chosen.url.replaceAll('.', '\\.')}</div>`));
+    assert.ok(markup.slice(markup.indexOf('</svg>') + 6).includes(`<div>${chosen.url}/?lang=en</div>`));
+    // The address and the SVG are checked independently.
     const [, dimension] = svg.match(/viewBox="0 0 (\d+) \1"/);
     // Sample at the displayed size, a narrow panel width, and 8 pixels per module.
     for (const size of [176, 128, Number(dimension) * 8]) {
@@ -531,7 +533,7 @@ print(cv2.QRCodeDetector().detectAndDecode(image)[0])
 `, dimension], { input: png, encoding: 'utf8' });
       assert.ifError(result.error);
       assert.equal(result.status, 0, result.stderr);
-      assert.equal(result.stdout.trim(), chosen.url);
+      assert.equal(result.stdout.trim(), `${chosen.url}/?lang=en`);
     }
   }
 });

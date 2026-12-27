@@ -220,10 +220,26 @@ class NetworkTests(unittest.TestCase):
         self.assertEqual(self.web(), [])
         with patch("plugin.main.shutil.which", return_value=None):
             self.assertEqual(self.web(), [])
+
+    def test_route_hints_cannot_hide_a_verified_lan_listener(self):
         self.fixture.link("a", "192.0.2.7")
-        self.fixture.routes[:] = [None]
+        self.fixture.link("b", "198.51.100.8")
+        self.fixture.link("vpn", "10.0.0.7", physical=False)
+        fd = self.fixture.socket("tcp", "0.0.0.0", 9443)
+
+        def no_routes(argv, **kwargs):
+            if argv[1:] == self.fixture.ROUTE:
+                raise subprocess.TimeoutExpired("ip route", 1)
+            return self.fixture.ip(argv, **kwargs)
+
+        self.ip_command.side_effect = no_routes
+        self.assertEqual(self.web(), [endpoint("a", "192.0.2.7")])
         self.ip_command.side_effect = self.fixture.ip
-        self.assertEqual(self.web(), [])
+        self.fixture.routes[:] = [None, {"scope": "link", "dev": "a", "dst": "invalid"},
+                                  {"dst": "default", "dev": "b"}]
+        self.assertEqual(self.web(), [endpoint("b", "198.51.100.8")])
+        fd.unlink()
+        self.assertIsNone(self.web())
 
     def test_wifi_keeps_tcp_udp_pairing_multiple_hosts_and_dual_stack(self):
         self.fixture.link("a", "192.0.2.7", "fd00::7", physical=False)

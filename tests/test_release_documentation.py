@@ -129,6 +129,15 @@ class ReleaseDocumentationTests(unittest.TestCase):
         for phrase in ('MicYou app', 'Phone browser', 'Assets', 'Decky Loader'):
             self.assertIn(phrase, text)
 
+    def test_readme_has_feature_screenshots(self):
+        readme = (ROOT / 'README.md').read_text()
+        for name in ('phone-browser.png', 'micyou-app.png', 'ready.png'):
+            path = ROOT / 'docs' / 'images' / name
+            with self.subTest(image=name):
+                self.assertIn(f'docs/images/{name}', readme)
+                self.assertTrue(path.is_file(), name)
+                self.assertGreater(path.stat().st_size, 10_000, name)
+
     def test_no_public_agent_instructions(self):
         for name in ('AGENTS.md', 'CLAUDE.md', 'GEMINI.md', '.cursorrules',
                      '.github/copilot-instructions.md', '.claude', '.cursor/rules'):

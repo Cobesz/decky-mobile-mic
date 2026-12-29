@@ -22,6 +22,14 @@ setups can use it too.
 - See connection status and stop the server without leaving Game Mode.
 - Save connection history locally only when you choose to.
 
+## Screenshots
+
+![Decky Mobile Mic with a phone connected through Phone browser](docs/images/phone-browser.png)
+
+| MicYou app connected | Ready to start |
+| --- | --- |
+| ![MicYou app connection with host and port](docs/images/micyou-app.png) | ![Connection choices and Start server action](docs/images/ready.png) |
+
 ## Install
 
 You need [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader) first.

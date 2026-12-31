@@ -17,7 +17,7 @@ bash scripts/ci-run-python-tests.sh
 The default suite uses synthetic inputs and needs no phone or upstream download.
 Linux-specific tests skip on other hosts. The optical QR test is also opt-in:
 set `DECODE_WEB_QR=1`, `QR_TEST_ROOT` to an isolated npm prefix containing
-`react@18.3.1`, `react-dom@18.3.1`, `qrcode.react@4.2.0`, `@resvg/resvg-js`,
+`react@19.3.1`, `react-dom@19.3.1`, `qrcode.react@4.2.0`, `@resvg/resvg-js`,
 and `PYTHON` to an interpreter with OpenCV and NumPy. Clear conflicting
 `PYTHONPATH` settings. It decodes a real rendered SVG using test-only addresses.
 The opt-in SVG unit test is additional coverage; the packaged QR test below
@@ -182,10 +182,10 @@ and `main` branch protection with the CI check required.
 
 ## Sources and frontend relinking
 
-The bundle incorporates `@decky/api` 1.1.3 under [LGPL 2.1](../licenses/decky-api-LGPL-2.1.txt).
+The bundle incorporates `@decky/api` 1.2.0 under [LGPL 2.1](../licenses/decky-api-LGPL-2.1.txt).
 The ZIP includes its complete pinned tracked source/build files at `vendor/decky-api/`,
 wrapper source, lockfile, build config and sourcemap. The source revision is
-`d1b7f16070777a0ada939cbacd3606eeba0574f5`, npm’s gitHead and loader-api v1.1.3.
+`4c004aa33ac5e244b6ef4bbfc71310797427d3b5`, the loader-api v1.2.0 tag used by `@decky/api` 1.2.0.
 You may modify the combined frontend for your own use and reverse engineer it to
 debug those modifications without restriction from this project. The library
 remains LGPL; retain its notices and source/relinking rights.

@@ -20,7 +20,7 @@
   };
   window.__DECKY_SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED_deckyLoaderAPIInit = {
     connect(version, name) {
-      if (version !== 2 || name !== 'Decky Mobile Mic') throw new Error('Unexpected Decky API identity');
+      if (version !== 3 || name !== 'Decky Mobile Mic') throw new Error('Unexpected Decky API identity');
       return { _version: version, callable: method => async (...args) => {
         const response = await fetch('/rpc', { method:'POST', headers:{ 'Content-Type':'application/json' },
           body:JSON.stringify({ method, args }) });

@@ -15,7 +15,8 @@ assembly = __import__('assemble-alpha')
 ROOT = assembly.ROOT
 KIT = 'decky-mobile-mic-alpha-kit'
 API_REPO = 'https://github.com/SteamDeckHomebrew/loader-api'
-DECKY_SOURCE_COMMIT = 'd1b7f16070777a0ada939cbacd3606eeba0574f5'  # npm 1.1.3 gitHead and upstream v1.1.3
+DECKY_VERSION = '1.2.0'
+DECKY_SOURCE_COMMIT = '4c004aa33ac5e244b6ef4bbfc71310797427d3b5'  # upstream v1.2.0 (npm @decky/api 1.2.0)
 PNPM_VERSION = '10.34.9'  # Same frozen-install tool as CI.
 KIT_INPUTS = ('.gitleaks.toml', 'main.py', 'plugin/main.py', 'plugin.json', 'package.json', 'dist/index.js', 'dist/index.js.map',
               'THIRD_PARTY_NOTICES.md', 'pnpm-lock.yaml', 'rollup.config.js', 'tsconfig.json', 'src/index.tsx',
@@ -37,7 +38,7 @@ def git(root, *args):
 
 def api_source(source):
     require(git(source, 'rev-parse', 'HEAD').decode().strip() == DECKY_SOURCE_COMMIT, 'Wrong Decky API source revision')
-    require(git(source, 'rev-parse', 'refs/tags/v1.1.3^{commit}').decode().strip() == DECKY_SOURCE_COMMIT,
+    require(git(source, 'rev-parse', f'refs/tags/v{DECKY_VERSION}^{{commit}}').decode().strip() == DECKY_SOURCE_COMMIT,
             'Decky API tag mismatch')
     tree = {}
     with tarfile.open(fileobj=io.BytesIO(git(source, 'archive', DECKY_SOURCE_COMMIT)), mode='r:') as archive:
@@ -51,7 +52,7 @@ def api_source(source):
 
 def check_frontend(root, tree):
     installed_api = (root / 'node_modules/@decky/api').resolve(strict=True)
-    require(json.loads(assembly.checked_file(installed_api, 'package.json').read_bytes())['version'] == '1.1.3',
+    require(json.loads(assembly.checked_file(installed_api, 'package.json').read_bytes())['version'] == DECKY_VERSION,
             'The installed Decky API dependency was not the locked release')
     for rel, content in tree.items():
         if rel.startswith('src/'):
@@ -106,7 +107,7 @@ def build(root, decky_source, micyou_source, output, preview):
         'private_preview': preview,
         'wrapper_commit': git(root, 'rev-parse', 'HEAD').decode().strip(),
         'wrapper_dirty': dirty,
-        'decky_frontend_source': {'repo': API_REPO, 'version': '1.1.3', 'revision': DECKY_SOURCE_COMMIT},
+        'decky_frontend_source': {'repo': API_REPO, 'version': DECKY_VERSION, 'revision': DECKY_SOURCE_COMMIT},
         'native_binaries_included': False,
         'files_sha256': {path: hashlib.sha256(payload).hexdigest() for path, payload in files.items()},
     }
@@ -120,7 +121,7 @@ def build(root, decky_source, micyou_source, output, preview):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--decky-api-source', required=True, type=Path, help='local Decky API checkout at v1.1.3')
+    parser.add_argument('--decky-api-source', required=True, type=Path, help=f'local Decky API checkout at v{DECKY_VERSION}')
     parser.add_argument('--micyou-source', required=True, type=Path, help='local MicYou git repo with locked tag')
     parser.add_argument('--output', required=True, type=Path, help='destination kit ZIP; must not exist')
     parser.add_argument('--private-preview', action='store_true', help='local-only build before release gates')

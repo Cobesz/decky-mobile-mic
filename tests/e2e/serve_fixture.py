@@ -64,6 +64,44 @@ class Handler(BaseHTTPRequestHandler):
             super().log_message(fmt, *args)
 
 
+def browser_react_bundles():
+    """Serve the pinned React 19 CommonJS browser builds without adding a bundler."""
+    base = HERE / 'node_modules'
+    react = (base / 'react/cjs/react.production.js').read_text(encoding='utf-8')
+    scheduler = (base / 'scheduler/cjs/scheduler.production.js').read_text(encoding='utf-8')
+    react_dom = (base / 'react-dom/cjs/react-dom.production.js').read_text(encoding='utf-8')
+    react_dom_client = (base / 'react-dom/cjs/react-dom-client.production.js').read_text(encoding='utf-8')
+    react_bundle = (
+        "(function () {\n"
+        "  const React = {};\n"
+        "  (function (exports) {\n" + react + "\n  })(React);\n"
+        "  window.React = React;\n"
+        "})();\n"
+    )
+    react_dom_bundle = (
+        "(function () {\n"
+        "  const React = window.React;\n"
+        "  if (!React) throw new Error('React must load before ReactDOM');\n"
+        "  const Scheduler = {};\n"
+        "  (function (exports) {\n" + scheduler + "\n  })(Scheduler);\n"
+        "  const ReactDOM = {};\n"
+        "  (function (exports, require) {\n" + react_dom + "\n  })(ReactDOM, function (name) {\n"
+        "    if (name === 'react') return React;\n"
+        "    throw new Error('Unexpected ReactDOM require: ' + name);\n"
+        "  });\n"
+        "  const ReactDOMClient = {};\n"
+        "  (function (exports, require) {\n" + react_dom_client + "\n  })(ReactDOMClient, function (name) {\n"
+        "    if (name === 'react') return React;\n"
+        "    if (name === 'react-dom') return ReactDOM;\n"
+        "    if (name === 'scheduler') return Scheduler;\n"
+        "    throw new Error('Unexpected ReactDOMClient require: ' + name);\n"
+        "  });\n"
+        "  window.ReactDOM = Object.assign(ReactDOM, ReactDOMClient);\n"
+        "})();\n"
+    )
+    return react_bundle.encode(), react_dom_bundle.encode()
+
+
 def main(zip_path, upstream):
     assets = upstream / 'tauri-app/crates/micyou-core/assets'
     with tempfile.TemporaryDirectory(prefix='decky-browser-test-') as scratch, zipfile.ZipFile(zip_path) as archive:
@@ -136,11 +174,12 @@ def main(zip_path, upstream):
                         return asyncio.run(plugin.get_connection_details(*args))
                 raise KeyError(method)
 
+        react_bundle, react_dom_bundle = browser_react_bundles()
         with Server({
             '/': ((HERE / 'panel.html').read_bytes(), 'text/html; charset=utf-8'),
             '/bundle.js': (archive.read(ROOT + 'dist/index.js'), 'text/javascript'),
-            '/react.js': ((HERE / 'node_modules/react/umd/react.production.min.js').read_bytes(), 'text/javascript'),
-            '/react-dom.js': ((HERE / 'node_modules/react-dom/umd/react-dom.production.min.js').read_bytes(), 'text/javascript'),
+            '/react.js': (react_bundle, 'text/javascript'),
+            '/react-dom.js': (react_dom_bundle, 'text/javascript'),
         }, rpc) as panel:
             print(f'http://127.0.0.1:{panel.server_port}', flush=True)
             try:

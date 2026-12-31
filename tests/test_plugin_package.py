@@ -28,7 +28,7 @@ class PluginPackageTest(unittest.TestCase):
             'plugin.json': b'{"name":"Decky Mobile Mic","api_version":1}',
             'vendor/decky-api/LICENSE': b'LGPL fixture',
             'vendor/decky-api/src/index.ts': b'typescript fixture',
-            'vendor/decky-api/package.json': b'{"version":"1.1.3"}',
+            'vendor/decky-api/package.json': b'{"version":"1.2.0"}',
             'vendor/decky-api/pnpm-lock.yaml': b'lock fixture',
             'scripts/package-plugin.py': (ROOT / 'scripts/package-plugin.py').read_bytes(),
             package.UPSTREAM_LICENSE: b'GPL fixture',

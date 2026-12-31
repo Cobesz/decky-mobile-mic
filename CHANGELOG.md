@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.1.8 — Dependency Updates and Security Hardening
+
+- Update the bundled frontend and build dependencies, including `@decky/api`
+  1.2.0, `react-icons` 5.7, `tslib` 2.9, TypeScript 7.1, Rollup 5.2 and React
+  19.3 type definitions.
+- Update the packaged browser test stack to Playwright 1.66 and React 19, with
+  fixture support for API v3 and the React 19 browser module format.
+- Avoid exponential regex backtracking in native loader diagnostics while
+  keeping missing-library detection unchanged.
+- Refresh CI action pins and group React browser test updates together in
+  Dependabot; keep release scope guards and existing audio and connection
+  behavior unchanged.
+
 ## v0.1.7 — Phone Browser QR Code
 
 - Keep the Phone browser QR available when the server has a verified local IPv4

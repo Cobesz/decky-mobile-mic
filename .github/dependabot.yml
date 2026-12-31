@@ -41,6 +41,11 @@ updates:
       prefix: "deps"
       include: "scope"
     groups:
+      e2e-react:
+        applies-to: version-updates
+        patterns:
+          - "react"
+          - "react-dom"
       e2e-development-minor-patch:
         applies-to: version-updates
         dependency-type: development

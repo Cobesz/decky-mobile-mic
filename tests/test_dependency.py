@@ -408,11 +408,11 @@ class CompatibilityTests(unittest.TestCase):
             machine = stack.enter_context(mock.patch.object(dep.platform, "machine", return_value="x86_64"))
             uid = stack.enter_context(mock.patch.object(dep.os, "getuid", return_value=1234))
             stack.enter_context(mock.patch.object(dep.os, "geteuid", return_value=1234))
-            confstr = stack.enter_context(mock.patch.object(dep.os, "confstr", return_value="glibc 2.43"))
+            confstr = stack.enter_context(mock.patch.object(dep.os, "confstr", return_value="glibc 2.35"))
             dep._check_host()
-            for version in ("glibc 2.42", "musl 1.2.5", "", "glibc 2.9"):
+            for version in ("glibc 2.34", "musl 1.2.5", "", "glibc 2.9"):
                 confstr.return_value = version
-                with self.assertRaisesRegex(dep.DependencyError, "glibc 2.43"):
+                with self.assertRaisesRegex(dep.DependencyError, "glibc 2.35"):
                     dep._check_host()
             machine.return_value = "aarch64"
             with self.assertRaisesRegex(dep.DependencyError, "x86-64 Linux"):
@@ -459,7 +459,7 @@ class NativePreflightTests(unittest.TestCase):
 
     def test_loader_failures_have_distinct_classes_and_do_not_reach_audio_checks(self):
         for code, stdout, stderr, message, retryable in (
-            (0, self.LIBRARIES, b"libm.so.6: version `GLIBC_2.43' not found", "GLIBC symbol", False),
+            (0, self.LIBRARIES, b"libm.so.6: version `GLIBC_2.36' not found", "GLIBC symbol", False),
             (127, b"", b"error while loading shared libraries: libasound.so.2: cannot open shared object file", "runtime library.*libasound", True),
             (127, b"", b"error while loading shared libraries: libstdc++.so.6: cannot open shared object file", "runtime library.*libstdc\\+\\+\\.so", True),
             (0, self.LIBRARIES + b"libgcc_s.so.1 => not found\n", b"", "runtime library.*libgcc", True),

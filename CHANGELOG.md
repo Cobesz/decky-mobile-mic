@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.1.9 — Restore glibc 2.35 support
+
+- Lower the host setup check from glibc 2.43 to 2.35, matching the pinned
+  MicYou v2.3.0 runtime and its Ubuntu 22.04 baseline.
+- Keep loader diagnostics, runtime library, PipeWire, ALSA and private
+  audio-route verification unchanged.
+- Refresh frontend build typings to `@decky/ui` 5.0.4.
+
 ## v0.1.8 — Dependency Updates and Security Hardening
 
 - Update the bundled frontend and build dependencies, including `@decky/api`

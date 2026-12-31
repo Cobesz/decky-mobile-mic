@@ -98,7 +98,7 @@ class ReleaseDocumentationTests(unittest.TestCase):
                        'history', 'off by default', 'record', 'microphone'):
             self.assertIn(phrase, text)
         requirements = text + (ROOT / 'docs/compatibility.md').read_text().lower()
-        for phrase in ('glibc', '2.43', 'x86-64', 'pipewire', 'pulse', 'alsa'):
+        for phrase in ('glibc', '2.35', 'x86-64', 'pipewire', 'pulse', 'alsa'):
             self.assertIn(phrase, requirements)
         self.assertIn('private', (ROOT / 'SECURITY.md').read_text().lower())
 

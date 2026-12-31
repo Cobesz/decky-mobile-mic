@@ -3,7 +3,7 @@
 Decky Mobile Mic uses the official **MicYou v2.3.0** Linux runtime, pinned in
 [the runtime lock](../upstream/artifact-lock.json). The host must provide:
 
-- Linux **x86-64**, glibc **2.35 or newer**, and `/lib64/ld-linux-x86-64.so.2`.
+- Linux **x86-64**, glibc **2.43 or newer**, and `/lib64/ld-linux-x86-64.so.2`.
 - Decky Loader with ZIP installation, backend Python **3.11+**, and `/usr/bin/python3`.
 - A working PipeWire session accessible to the unprivileged Decky user, with
   PulseAudio compatibility (`pipewire-pulse`) and `pactl` for saving/restoring
@@ -15,12 +15,11 @@ Decky Mobile Mic uses the official **MicYou v2.3.0** Linux runtime, pinned in
 - A trusted local network shared with the phone; the displayed browser QR address
   requires an eligible local IPv4 connection.
 
-MicYou v2.3.0 is built for a glibc 2.35 runtime baseline (Ubuntu 22.04), and the
-preflight enforces that matching floor while still verifying the actual CLI loader
-diagnostics. The AppImage does not remove its CLI’s system-library requirements.
-The installed libraries and user audio session matter, not just the distribution
-name. Meeting these requirements is not a blanket support claim for every SteamOS,
-Bazzite, or other Linux installation.
+Decky Mobile Mic retains its existing glibc preflight requirement for this release.
+The AppImage does not remove its CLI’s system-library requirements. The installed
+libraries and user audio session matter, not just the distribution name. Meeting
+these requirements is not a blanket support claim for every SteamOS, Bazzite, or
+other Linux installation.
 
 Automatic setup checks the host and verifies runtime files before showing **Ready**.
 It does not install system packages or replace libraries. Do not bypass verification

@@ -1,0 +1,173 @@
+name: Dependabot automation
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependabot-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  triage:
+    name: Triage Dependabot PR
+    if: >-
+      github.repository == 'Cobesz/decky-mobile-mic' &&
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.draft == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check automation token
+        id: token
+        env:
+          TOKEN: ${{ secrets.AUTOMATION_TOKEN }}
+        run: |
+          if [ -n "$TOKEN" ]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::AUTOMATION_TOKEN is not configured; skipping Dependabot labeling and auto-merge."
+          fi
+
+      - name: Fetch Dependabot metadata
+        id: meta
+        if: steps.token.outputs.available == 'true'
+        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
+        with:
+          github-token: ${{ secrets.AUTOMATION_TOKEN }}
+          alert-lookup: true
+
+      - name: Inspect changed files
+        id: files
+        if: steps.token.outputs.available == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.AUTOMATION_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          files_output="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" --jq '.[].filename')"
+          mapfile -t changed <<< "$files_output"
+          root_package_only=true
+          package_only=true
+          workflows_only=true
+          if [ -z "$files_output" ] || [ "${#changed[@]}" -eq 0 ]; then
+            root_package_only=false
+            package_only=false
+            workflows_only=false
+          fi
+          for file in "${changed[@]}"; do
+            case "$file" in
+              package.json|pnpm-lock.yaml) ;;
+              *) root_package_only=false ;;
+            esac
+            case "$file" in
+              package.json|pnpm-lock.yaml|tests/e2e/package.json|tests/e2e/package-lock.json) ;;
+              *) package_only=false ;;
+            esac
+            case "$file" in
+              .github/workflows/*.yml|.github/workflows/*.yaml) ;;
+              *) workflows_only=false ;;
+            esac
+          done
+          echo "root_package_only=$root_package_only" >> "$GITHUB_OUTPUT"
+          echo "package_only=$package_only" >> "$GITHUB_OUTPUT"
+          echo "workflows_only=$workflows_only" >> "$GITHUB_OUTPUT"
+
+      - name: Label and auto-merge qualifying dependency updates
+        id: classify
+        if: steps.token.outputs.available == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.AUTOMATION_TOKEN }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          ECOSYSTEM: ${{ steps.meta.outputs.package-ecosystem }}
+          DEPENDENCY_TYPE: ${{ steps.meta.outputs.dependency-type }}
+          UPDATE_TYPE: ${{ steps.meta.outputs.update-type }}
+          ALERT_STATE: ${{ steps.meta.outputs.alert-state }}
+          CVSS: ${{ steps.meta.outputs.cvss }}
+          MAINTAINER_CHANGES: ${{ steps.meta.outputs.maintainer-changes }}
+          DEPENDENCY_GROUP: ${{ steps.meta.outputs.dependency-group }}
+          ROOT_PACKAGE_ONLY: ${{ steps.files.outputs.root_package_only }}
+          PACKAGE_ONLY: ${{ steps.files.outputs.package_only }}
+          WORKFLOWS_ONLY: ${{ steps.files.outputs.workflows_only }}
+        run: |
+          set -euo pipefail
+          production=false
+          critical=false
+          auto_merge=false
+          files_ok=false
+          non_major=false
+          major=false
+          semver_update=false
+
+          case "$UPDATE_TYPE" in
+            version-update:semver-patch|version-update:semver-minor)
+              non_major=true
+              semver_update=true
+              ;;
+            version-update:semver-major)
+              major=true
+              semver_update=true
+              ;;
+          esac
+
+          if [[ "$ECOSYSTEM" == "npm" || "$ECOSYSTEM" == "npm_and_yarn" ]]; then
+            if [ "$PACKAGE_ONLY" = "true" ]; then
+              files_ok=true
+            fi
+            if [ "$ROOT_PACKAGE_ONLY" = "true" ] &&
+               { [ "$DEPENDENCY_TYPE" = "direct:production" ] || [[ "$DEPENDENCY_GROUP" == *production* ]]; }; then
+              production=true
+            fi
+          elif [ "$ECOSYSTEM" = "github-actions" ]; then
+            if [ "$WORKFLOWS_ONLY" = "true" ]; then
+              files_ok=true
+            fi
+          fi
+
+          if [ "$production" = "true" ] &&
+             [ "$ALERT_STATE" = "OPEN" ] &&
+             [ "$MAINTAINER_CHANGES" != "true" ] &&
+             [ "$non_major" = "true" ] &&
+             awk -v cvss="${CVSS:-0}" 'BEGIN { exit !((cvss + 0) >= 9.0) }'; then
+            critical=true
+          fi
+
+          if [ "$files_ok" = "true" ] &&
+             [ "$MAINTAINER_CHANGES" != "true" ] &&
+             [ "$semver_update" = "true" ]; then
+            auto_merge=true
+          fi
+
+          echo "production=$production" >> "$GITHUB_OUTPUT"
+          echo "critical=$critical" >> "$GITHUB_OUTPUT"
+          echo "auto_merge=$auto_merge" >> "$GITHUB_OUTPUT"
+          echo "major=$major" >> "$GITHUB_OUTPUT"
+
+          if [ "$production" = "true" ]; then
+            gh pr edit "$PR_URL" --add-label "release-pending"
+            echo "Labeled production update as release-pending."
+          fi
+
+          if [ "$critical" = "true" ]; then
+            gh pr edit "$PR_URL" --add-label "security-release"
+            echo "Critical production security update: security-release label added."
+          fi
+
+          if [ "$production" = "true" ] && [ "$major" = "true" ]; then
+            gh pr edit "$PR_URL" --add-label "maintenance-release"
+            echo "Major production update: maintenance-release label added."
+          fi
+
+          if [ "$auto_merge" = "true" ]; then
+            if [ "$(gh pr view "$PR_URL" --json autoMergeRequest --jq '.autoMergeRequest == null')" = "true" ]; then
+              gh pr merge --auto --squash --delete-branch "$PR_URL"
+              echo "Auto-merge enabled; GitHub will merge after required checks pass."
+            else
+              echo "Auto-merge already enabled."
+            fi
+          fi

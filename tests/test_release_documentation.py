@@ -3,6 +3,7 @@ import ast
 import importlib
 import json
 import re
+import struct
 import sys
 import unittest
 from pathlib import Path
@@ -137,6 +138,99 @@ class ReleaseDocumentationTests(unittest.TestCase):
                 self.assertIn(f'docs/images/{name}', readme)
                 self.assertTrue(path.is_file(), name)
                 self.assertGreater(path.stat().st_size, 10_000, name)
+                data = path.read_bytes()
+                self.assertEqual(data[:8], b'\x89PNG\r\n\x1a\n', name)
+                self.assertEqual(struct.unpack('>II', data[16:24]), (760, 960), name)
+
+    def test_readme_stays_concise_and_keeps_highlight_limit(self):
+        readme = (ROOT / 'README.md').read_text()
+        self.assertLessEqual(len(readme.split()), 800)
+        highlights = readme.split('## Highlights', 1)[1].split('\n## ', 1)[0]
+        self.assertLessEqual(len(re.findall(r'^- ', highlights, re.M)), 6)
+        self.assertIn('synthetic', readme.lower())
+
+    def test_security_workflows_and_dependency_automation_are_configured(self):
+        workflows = ROOT / '.github' / 'workflows'
+        codeql = (workflows / 'codeql.yml').read_text()
+        for phrase in (
+            'codeql-action/init@',
+            'codeql-action/analyze@',
+            'language: python',
+            'language: javascript-typescript',
+            'security-events: write',
+            'schedule:',
+            'pull_request:',
+            'persist-credentials: false',
+            "dependabot[bot]",
+        ):
+            with self.subTest(document='codeql.yml', phrase=phrase):
+                self.assertIn(phrase, codeql)
+        dependabot = (ROOT / '.github' / 'dependabot.yml').read_text()
+        for phrase in (
+            'package-ecosystem: "npm"',
+            'package-ecosystem: "github-actions"',
+            'directory: "/tests/e2e"',
+            'npm-production-minor-patch',
+            'npm-development-minor-patch',
+            'e2e-development-minor-patch',
+            'github-actions:',
+        ):
+            with self.subTest(document='dependabot.yml', phrase=phrase):
+                self.assertIn(phrase, dependabot)
+        automation = (workflows / 'dependabot.yml').read_text()
+        for phrase in (
+            'dependabot/fetch-metadata@',
+            'security-release',
+            'release-pending',
+            'maintenance-release',
+            'AUTOMATION_TOKEN',
+            'pnpm-lock.yaml',
+            'tests/e2e/package.json',
+        ):
+            with self.subTest(document='workflows/dependabot.yml', phrase=phrase):
+                self.assertIn(phrase, automation)
+        ci = (workflows / 'ci.yml').read_text()
+        for phrase in (
+            'scripts/check_release_scope.py',
+            'fetch-depth: 0',
+            'Validate release has plugin changes',
+        ):
+            with self.subTest(document='ci.yml', phrase=phrase):
+                self.assertIn(phrase, ci)
+        releasing = (ROOT / 'docs' / 'releasing.md').read_text()
+        for phrase in (
+            'AUTOMATION_TOKEN',
+            'Secret scanning',
+            'push protection',
+            'Dependabot alerts',
+            'Dependabot security updates',
+            'Protection for `main`',
+            'Unit tests, packaged browser E2E and release ZIP',
+            'Allow auto-merge',
+        ):
+            with self.subTest(document='releasing.md', phrase=phrase):
+                self.assertIn(phrase, releasing)
+        development = (ROOT / 'docs' / 'development.md').read_text()
+        for phrase in ('CodeQL', 'Dependabot', 'AUTOMATION_TOKEN', 'check_release_scope.py'):
+            with self.subTest(document='development.md', phrase=phrase):
+                self.assertIn(phrase, development)
+        security = (ROOT / 'SECURITY.md').read_text().lower()
+        for phrase in ('private', 'do not put vulnerability details', 'qr codes', 'ip addresses'):
+            with self.subTest(document='SECURITY.md', phrase=phrase):
+                self.assertIn(phrase, security)
+
+    def test_workflow_actions_are_pinned_and_least_privilege(self):
+        for path in (ROOT / '.github' / 'workflows').glob('*.yml'):
+            text = path.read_text()
+            with self.subTest(workflow=path.name):
+                self.assertIn('permissions:', text)
+                self.assertNotIn('pull_request_target', text)
+                for line in text.splitlines():
+                    match = re.match(r'^\s*uses:\s*(\S+)', line)
+                    if match and not match.group(1).startswith('./'):
+                        self.assertRegex(match.group(1), r'^[^@]+@[0-9a-f]{40}$')
+                if 'actions/checkout@' in text:
+                    self.assertIn('persist-credentials: false', text)
 
     def test_no_public_agent_instructions(self):
         for name in ('AGENTS.md', 'CLAUDE.md', 'GEMINI.md', '.cursorrules',

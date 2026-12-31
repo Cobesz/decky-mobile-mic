@@ -14,7 +14,10 @@ history, recordings, credentials, or unsanitized logs.
 Follow [development and architecture](docs/development.md) for pinned tools,
 clean-checkout test commands, isolated audio tests, packaging, and frontend
 relinking. See [releasing](docs/releasing.md) for the official CI-built ZIP.
-Do not commit generated bundles, dependencies, downloaded runtimes, or device settings.
+Do not commit generated bundles, dependencies, downloaded runtimes, secrets,
+tokens, keys, device settings, client history, or private network details.
+Keep GitHub Actions pinned to commit SHAs with minimal permissions, and do not
+disable CodeQL, Dependabot, secret scanning, or release-scope checks.
 
 A pull request should explain what changed and why, list checks performed, and
 note any failures, skips, or behavior not verified. For connection or audio reports,

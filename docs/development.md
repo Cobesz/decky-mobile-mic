@@ -148,6 +148,38 @@ If the shim cannot be prepared or the invocation changes, labels fall back to up
 Do not share those technical names with a concurrent standalone MicYou instance.
 Applications may display either the friendly or technical name; this is intentional.
 
+## CI, releases and security automation
+
+The CI workflow runs the Python tests, frontend typecheck and build, verifies the
+packaged browser E2E suite and release ZIP, and uploads provenance. On tag pushes
+it also verifies the version/tag match and rejects tags that only change
+documentation, tests, CI or release bookkeeping through
+`scripts/check_release_scope.py`; the guard requires a runtime, package-builder or
+dependency change since the previous release tag.
+
+The CodeQL workflow scans Python and TypeScript/JavaScript on pushes to `main`,
+pull requests and a weekly schedule; findings appear under Security → Code
+scanning alerts. Dependabot pull requests skip CodeQL because they cannot run
+untrusted scans with a write token; CI still tests their package.
+
+`.github/dependabot.yml` groups minor/patch root npm/pnpm updates by production and
+development dependencies, groups `tests/e2e` updates, and groups GitHub Actions
+updates; major updates stay individual pull requests. The Dependabot automation
+workflow labels production updates `release-pending`, critical production security
+updates `security-release`, and major production updates `maintenance-release`,
+then enables auto-merge for semver updates that touch only package/lock files or
+workflow files after required CI checks pass. Failed checks leave the pull request
+open for manual work. Releases remain manual and follow [releasing](releasing.md);
+labels mark urgency, they do not publish a release.
+
+The automation requires an `AUTOMATION_TOKEN` secret in both Actions and Dependabot
+secrets; see [releasing](releasing.md#dependency-automation-and-security-settings).
+Without it, Dependabot pull requests are still tested by CI but labeling and
+auto-merge skip with a warning. The same releasing guide lists the repository
+security settings that must stay enabled: secret scanning, push protection,
+Dependabot alerts and security updates, private vulnerability reporting, auto-merge
+and `main` branch protection with the CI check required.
+
 ## Sources and frontend relinking
 
 The bundle incorporates `@decky/api` 1.1.3 under [LGPL 2.1](../licenses/decky-api-LGPL-2.1.txt).

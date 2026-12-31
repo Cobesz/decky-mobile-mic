@@ -33,11 +33,14 @@ GitHub, replace relative documentation links with URLs at the exact release tag.
 1. Create a **lightweight tag** named by `$release_tag` on the exact approved commit
    and push it only with approval. Do not substitute an annotated tag without
    reviewing the workflow’s tag semantics.
-2. Tag CI verifies that the tag matches `v` plus the package version and that HEAD
-   matches the pushed commit. It builds from a clean committed tree, recording the
-   release tag in `SOURCE.json`. The on-tag unit tests and the packaged browser
-   E2E suite must both pass. The workflow uploads artifacts only after both
-   Chromium and mobile WebKit report successful tests with no skips or retries.
+2. Tag CI verifies that the tag matches `v` plus the package version, that HEAD
+   matches the pushed commit, and that the tag contains a runtime, package-builder
+   or dependency change since the previous release tag. Documentation-only,
+   test-only and CI-only tags are rejected by `scripts/check_release_scope.py`.
+   It builds from a clean committed tree, recording the release tag in
+   `SOURCE.json`. The on-tag unit tests and the packaged browser E2E suite must
+   both pass. The workflow uploads artifacts only after both Chromium and mobile
+   WebKit report successful tests with no skips or retries.
 3. Download the CI artifact named by `$artifact_name` from that successful tag
    run, not the similarly named branch-run artifact. It contains `$zip_name`,
    `SHA256SUMS`, and `CI-PROVENANCE.json`. Do not rebuild locally for distribution.
@@ -53,6 +56,46 @@ GitHub, replace relative documentation links with URLs at the exact release tag.
 `SOURCE.json` hashes every other member, not itself. CI provenance records the
 outer ZIP hash and size. These checks provide traceability, not an independent
 signature, SBOM, build attestation, or protection against a compromised runner.
+
+## Dependency automation and security settings
+
+Dependabot watches root npm/pnpm dependencies, `tests/e2e` npm dependencies and
+GitHub Actions. The Dependabot automation workflow requires one repository secret
+named `AUTOMATION_TOKEN` stored in **both** Settings → Secrets and variables →
+**Actions** and **Dependabot**. Use a fine-grained personal access token limited to
+this repository with these permissions:
+
+- Contents: Read and write
+- Pull requests: Read and write
+- Issues: Read and write (pull request labels)
+- Dependabot alerts: Read-only (CVSS lookup via `dependabot/fetch-metadata`)
+
+The workflow labels production updates `release-pending`, critical production
+security updates (CVSS 9.0 or higher, patch/minor, package files only, no maintainer
+changes) `security-release`, and major production updates `maintenance-release`.
+It enables GitHub auto-merge for semver updates that touch only package/lock files
+(npm) or workflow files (GitHub Actions) and leaves failed checks open for manual
+work. Releases remain manual: labels flag urgency, but a maintainer still reviews
+the changes and publishes the approved draft release with the CI-built ZIP as
+described above. Without `AUTOMATION_TOKEN`, Dependabot pull requests are still
+tested by CI but labeling and auto-merge skip with a warning; manual releases still
+work.
+
+Keep these repository settings enabled under Settings → Security and quality and
+Settings → General:
+
+- **Secret scanning** and **Secret scanning push protection**
+- **Dependabot alerts** and **Dependabot security updates**
+- **Private vulnerability reporting** (see [SECURITY.md](../SECURITY.md))
+- **Allow auto-merge**
+- Protection for `main` requiring the CI check
+  **Unit tests, packaged browser E2E and release ZIP**
+- Actions default workflow permissions **Read repository contents and packages**
+  with actions pinned to commit SHAs
+
+Do not print `AUTOMATION_TOKEN` in logs or commit it, and never attach private
+history, keys, QR codes, local addresses, recordings, or unsanitized logs to an
+issue, pull request, or release.
 
 ## Release checks
 

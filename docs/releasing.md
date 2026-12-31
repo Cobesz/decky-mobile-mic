@@ -117,7 +117,7 @@ private reports or logs as release assets.
 
 Local ZIPs are for verification or modified-library relinking, not official downloads.
 Use a clean checkout, the [pinned tools](development.md#clean-checkout-checks), and
-local source checkouts at Decky loader-api v1.1.3 and MicYou v2.3.0. From the
+local source checkouts at Decky loader-api v1.2.0 and MicYou v2.3.0. From the
 repository root, derive `release_tag` as above, then:
 
 ```sh

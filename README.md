@@ -30,8 +30,6 @@ setups can use it too.
 | --- | --- |
 | ![MicYou app connection with host and port](docs/images/micyou-app.png) | ![Connection choices and Start server action](docs/images/ready.png) |
 
-Screenshots use synthetic demo data and documentation-only addresses.
-
 ## Install
 
 You need [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader) first.

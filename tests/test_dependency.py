@@ -461,8 +461,10 @@ class NativePreflightTests(unittest.TestCase):
         for code, stdout, stderr, message, retryable in (
             (0, self.LIBRARIES, b"libm.so.6: version `GLIBC_2.43' not found", "GLIBC symbol", False),
             (127, b"", b"error while loading shared libraries: libasound.so.2: cannot open shared object file", "runtime library.*libasound", True),
+            (127, b"", b"error while loading shared libraries: libstdc++.so.6: cannot open shared object file", "runtime library.*libstdc\\+\\+\\.so", True),
             (0, self.LIBRARIES + b"libgcc_s.so.1 => not found\n", b"", "runtime library.*libgcc", True),
             (0, self.LIBRARIES, b"libasound.so.2: version `ALSA_1.2' not found", "incompatible ABI", True),
+            (127, b"", b"error while loading shared libraries: libexample: cannot open shared object file", "verified installation", True),
             (0, b"not a loader listing", b"", "verified installation", True),
             (1, b"", b"invalid ELF header", "verified installation", True),
         ):

@@ -176,7 +176,7 @@ def build_tree(wrapper, commit, decky_source, micyou_source, output, release_tag
         'wrapper_version': version,
         'locally_relinked': False,
         'build_tools': {'pnpm': pnpm, 'node': node},
-        'decky_frontend_source': {'repo': kit.API_REPO, 'version': '1.1.3', 'revision': kit.DECKY_SOURCE_COMMIT},
+        'decky_frontend_source': {'repo': kit.API_REPO, 'version': kit.DECKY_VERSION, 'revision': kit.DECKY_SOURCE_COMMIT},
         'native_binaries_included': False,
         'runtime_dependency': {'upstream': upstream, 'artifact': lock['appImageArtifact'],
                                'lock': 'upstream/artifact-lock.json'},
@@ -214,7 +214,7 @@ def relink(original, dist, output):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source-commit', help='full reviewed wrapper commit SHA, at clean HEAD')
-    parser.add_argument('--decky-api-source', type=Path, help='local Decky loader-api checkout at v1.1.3')
+    parser.add_argument('--decky-api-source', type=Path, help='local Decky loader-api checkout at the pinned version')
     parser.add_argument('--micyou-source', type=Path, help='local MicYou Git repo with v2.3.0 (license only)')
     parser.add_argument('--release-tag', help='release tag; recorded in SOURCE.json')
     parser.add_argument('--relink-from', type=Path, help='trusted original wrapper ZIP to repack for local use')

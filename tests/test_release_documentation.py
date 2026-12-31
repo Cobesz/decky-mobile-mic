@@ -147,7 +147,6 @@ class ReleaseDocumentationTests(unittest.TestCase):
         self.assertLessEqual(len(readme.split()), 800)
         highlights = readme.split('## Highlights', 1)[1].split('\n## ', 1)[0]
         self.assertLessEqual(len(re.findall(r'^- ', highlights, re.M)), 6)
-        self.assertIn('synthetic', readme.lower())
 
     def test_security_workflows_and_dependency_automation_are_configured(self):
         workflows = ROOT / '.github' / 'workflows'

@@ -4,15 +4,17 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import test from 'node:test';
-import ts from 'typescript';
+import { API, JsxEmit, ModuleKind, ScriptTarget } from 'typescript/async';
 
 // The archive's frontend source allowlist is index.tsx. Expose its actual helpers
 // in the test compilation only; the Decky bundle keeps its default-only export.
 const source = readFileSync(new URL('../src/index.tsx', import.meta.url), 'utf8');
-const { outputText } = ts.transpileModule(source + '\nexport { createFrontendCoordinator, clientStatus, historyPresence, ClientIndicator, ConnectionAddresses, Content };', {
+const tsApi = new API();
+const { outputText } = await tsApi.transpileModule(source + '\nexport { createFrontendCoordinator, clientStatus, historyPresence, ClientIndicator, ConnectionAddresses, Content };', {
   fileName: 'index.tsx',
-  compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2020 },
+  compilerOptions: { module: ModuleKind.CommonJS, jsx: JsxEmit.ReactJSX, target: ScriptTarget.ES2020 },
 });
+await tsApi.close();
 function loadFrontend(realRequire, hooks = {}, rpc = {}) {
   const exports = {};
   new Function('require', 'exports', outputText)(name => {
@@ -495,16 +497,16 @@ test('Web fails closed on absent, ambiguous, IPv6 or inconsistent data; Wi-Fi ke
   }
 });
 
-// Set QR_TEST_ROOT to an isolated npm prefix with react@18.3.1,
-// react-dom@18.3.1, qrcode.react@4.2.0 and @resvg/resvg-js. Set PYTHON to
+// Set QR_TEST_ROOT to an isolated npm prefix with react@19.3.1,
+// react-dom@19.3.1, qrcode.react@4.2.0 and @resvg/resvg-js. Set PYTHON to
 // an interpreter with OpenCV (cv2), and enable with env -u PYTHONPATH DECODE_WEB_QR=1.
 test('actual rendered Web SVG has a quiet zone and optically decodes to the exact IPv4 HTTPS URL', {
   skip: process.env.DECODE_WEB_QR !== '1',
 }, () => {
   assert.ok(process.env.QR_TEST_ROOT, 'Set QR_TEST_ROOT to the isolated npm prefix');
   const require = createRequire(resolve(process.env.QR_TEST_ROOT, 'package.json'));
-  assert.equal(require('react/package.json').version, '18.3.1');
-  assert.equal(require('react-dom/package.json').version, '18.3.1');
+  assert.equal(require('react/package.json').version, '19.3.1');
+  assert.equal(require('react-dom/package.json').version, '19.3.1');
   const real = loadFrontend(require);
   const { createElement } = require('react');
   const { renderToStaticMarkup } = require('react-dom/server');

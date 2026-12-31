@@ -17,7 +17,7 @@ bash scripts/ci-run-python-tests.sh
 The default suite uses synthetic inputs and needs no phone or upstream download.
 Linux-specific tests skip on other hosts. The optical QR test is also opt-in:
 set `DECODE_WEB_QR=1`, `QR_TEST_ROOT` to an isolated npm prefix containing
-`react@18.3.1`, `react-dom@18.3.1`, `qrcode.react@4.2.0`, `@resvg/resvg-js`,
+`react@19.3.1`, `react-dom@19.3.1`, `qrcode.react@4.2.0`, `@resvg/resvg-js`,
 and `PYTHON` to an interpreter with OpenCV and NumPy. Clear conflicting
 `PYTHONPATH` settings. It decodes a real rendered SVG using test-only addresses.
 The opt-in SVG unit test is additional coverage; the packaged QR test below

@@ -1,15 +1,10 @@
-This update fixes a case where Decky hid the Phone browser QR code even though the server had a verified local IPv4 address.
+This update brings the frontend build and browser test dependencies up to date and fixes a diagnostic parsing issue flagged by CodeQL.
 
 ## What's changed
 
-- Missing or malformed route information no longer hides a verified Phone browser address.
-- The QR code and displayed HTTPS address both open the phone page in English. This does not overwrite your saved language preference.
-- Select **Phone browser** and then **Start server** to show the code. **MicYou app** mode is unchanged.
+- Updated `@decky/api` to 1.2.0 with TypeScript 7, Rollup 5, React type definitions and related frontend packages.
+- Updated the packaged browser test stack to Playwright 1.66 and React 19, with fixture support for the current Decky API and browser module format.
+- Hardened native loader diagnostic parsing against exponential regex backtracking without changing runtime behavior.
+- Refreshed CI action pins and Dependabot grouping for React browser test updates.
 
-## Install or update
-
-Download the plugin ZIP from **Assets**, not **Source code (zip)**, and install it
-through Decky Loader. See the [user guide](user-guide.md) for installation and troubleshooting.
-
-Use only trusted local networks; read the [privacy and safety guide](user-guide.md#privacy-and-safety).
-Report problems on [GitHub](https://github.com/Cobesz/decky-mobile-mic/issues).
+Use both **MicYou app** and **Phone browser** as before on trusted local networks. Download the plugin ZIP under **Assets** from the release, not **Source code (zip)**, and install it through **Decky Loader**.

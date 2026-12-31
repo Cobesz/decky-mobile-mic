@@ -147,10 +147,11 @@ def _check_native_runtime(root, cancelled=None):
     diagnostics = result.stderr + result.stdout
     if re.search(rb"version [^\n]*GLIBC_[^\n]*not found", diagnostics):
         raise _unsupported("The host glibc loader cannot satisfy the pinned MicYou CLI's GLIBC symbol versions.")
-    missing = re.search(rb"(?:error while loading shared libraries: ([\w.+-]+\.so(?:\.[\w.+-]+)*):|"
-                        rb"^\s*([\w.+-]+\.so(?:\.[\w.+-]+)*)\s+=>\s+not found\s*$)", diagnostics, re.M)
-    if missing:
-        soname = (missing[1] or missing[2]).decode("ascii")
+    missing = re.search(rb"(?:error while loading shared libraries: ([\w.+-]+):|"
+                        rb"^\s*([\w.+-]+)\s+=>\s+not found\s*$)", diagnostics, re.M)
+    missing_name = (missing[1] or missing[2]) if missing else b""
+    if b".so" in missing_name:
+        soname = missing_name.decode("ascii")
         raise DependencyError(f"Required MicYou runtime library is unavailable: {soname}. Check the host runtime and retry.")
     if re.search(rb"version [^\n]*not found|undefined symbol:", diagnostics):
         raise DependencyError("A required MicYou runtime library has an incompatible ABI. Check the host runtime and retry.")

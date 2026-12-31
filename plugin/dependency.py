@@ -86,8 +86,8 @@ def _check_host():
     except (OSError, ValueError):
         libc = ""
     match = re.fullmatch(r"glibc ([0-9]+)\.([0-9]+)(?:\.[0-9]+)?", libc)
-    if not match or tuple(map(int, match.groups())) < (2, 35):
-        raise _unsupported("MicYou needs glibc 2.35 or newer. Update SteamOS/Bazzite before retrying.")
+    if not match or tuple(map(int, match.groups())) < (2, 43):
+        raise _unsupported("MicYou needs glibc 2.43 or newer. Update SteamOS/Bazzite before retrying.")
     if sys.version_info < (3, 11):
         raise _unsupported("MicYou setup needs Decky Loader with Python 3.11 or newer. Update Decky Loader.")
 

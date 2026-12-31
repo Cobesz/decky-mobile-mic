@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.1.10 — Restore glibc 2.43 requirement
+
+- Restore the host setup check and diagnostics to glibc 2.43.
+- Revert the unrelated glibc 2.35 floor change from v0.1.9.
+- Keep loader diagnostics, runtime library, PipeWire, ALSA and private
+  audio-route verification unchanged.
+
 ## v0.1.9 — Restore glibc 2.35 support
 
 - Lower the host setup check from glibc 2.43 to 2.35, matching the pinned

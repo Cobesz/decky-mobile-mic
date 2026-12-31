@@ -182,10 +182,10 @@ and `main` branch protection with the CI check required.
 
 ## Sources and frontend relinking
 
-The bundle incorporates `@decky/api` 1.1.3 under [LGPL 2.1](../licenses/decky-api-LGPL-2.1.txt).
+The bundle incorporates `@decky/api` 1.2.0 under [LGPL 2.1](../licenses/decky-api-LGPL-2.1.txt).
 The ZIP includes its complete pinned tracked source/build files at `vendor/decky-api/`,
 wrapper source, lockfile, build config and sourcemap. The source revision is
-`d1b7f16070777a0ada939cbacd3606eeba0574f5`, npm’s gitHead and loader-api v1.1.3.
+`4c004aa33ac5e244b6ef4bbfc71310797427d3b5`, the loader-api v1.2.0 tag used by `@decky/api` 1.2.0.
 You may modify the combined frontend for your own use and reverse engineer it to
 debug those modifications without restriction from this project. The library
 remains LGPL; retain its notices and source/relinking rights.

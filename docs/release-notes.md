@@ -1,10 +1,9 @@
-This update brings the frontend build and browser test dependencies up to date and fixes a diagnostic parsing issue flagged by CodeQL.
+This patch fixes setup on systems that were wrongly rejected for having glibc older than 2.43 even though the bundled MicYou v2.3.0 runtime only needs glibc 2.35.
 
 ## What's changed
 
-- Updated `@decky/api` to 1.2.0 with TypeScript 7, Rollup 5, React type definitions and related frontend packages.
-- Updated the packaged browser test stack to Playwright 1.66 and React 19, with fixture support for the current Decky API and browser module format.
-- Hardened native loader diagnostic parsing against exponential regex backtracking without changing runtime behavior.
-- Refreshed CI action pins and Dependabot grouping for React browser test updates.
+- Lower the preflight floor to glibc 2.35, matching the pinned MicYou v2.3.0 Linux runtime.
+- Keep the existing loader, library, PipeWire, ALSA and private audio-route verification.
+- Refresh frontend build typings.
 
-Use both **MicYou app** and **Phone browser** as before on trusted local networks. Download the plugin ZIP under **Assets** from the release, not **Source code (zip)**, and install it through **Decky Loader**.
+Download the plugin ZIP from **Assets**, not **Source code (zip)**, and install it through **Decky Loader** in Game Mode. **MicYou app** and **Phone browser** connections are unchanged.
